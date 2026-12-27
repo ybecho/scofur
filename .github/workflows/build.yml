@@ -1,0 +1,60 @@
+name: Build Better Drehmal (1.20.1 Fabric)
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python (for Wiki index sync)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Sync Spoiler-Safe Wiki Index into Resources
+        id: wiki_sync
+        continue-on-error: true
+        run: |
+          rm -rf /tmp/drehmal-wiki
+          git clone --depth 1 https://github.com/drehmal/wiki.git /tmp/drehmal-wiki
+          echo "=== Wiki docs top-level structure ==="
+          find /tmp/drehmal-wiki/docs -maxdepth 2 -type d | sort || true
+          python3 scripts/wiki_importer.py /tmp/drehmal-wiki/docs src/main/resources/data/better_drehmal/lore_index.json
+
+      - name: Upload Generated lore_index.json (to verify Wiki sync)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wiki-lore-index-check
+          path: src/main/resources/data/better_drehmal/lore_index.json
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle 8.8
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.8'
+
+      - name: Build Mod JAR
+        run: gradle build --no-daemon
+
+      - name: Upload Compiled JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: better-drehmal-1.20.1-fabric
+          path: |
+            build/libs/*.jar
+            !build/libs/*-sources.jar

@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "note": "运行 scripts/wiki_importer.py 可直接从官方开源 Wiki 同步完整坐标索引；本索引仅含坐标/分类/剧透阶段，不含英文正文。",
+  "regions": [
+    {
+      "id": "central",
+      "name": "中央大区",
+      "color": "GREEN",
+      "minX": -2500,
+      "maxX": 2500,
+      "minZ": -2500,
+      "maxZ": 2500,
+      "totalTowers": 8
+    },
+    {
+      "id": "west",
+      "name": "西部大区",
+      "color": "RED",
+      "minX": -6200,
+      "maxX": -2500,
+      "minZ": -4500,
+      "maxZ": 4500,
+      "totalTowers": 9
+    },
+    {
+      "id": "east",
+      "name": "东部大区",
+      "color": "BLUE",
+      "minX": 2500,
+      "maxX": 6200,
+      "minZ": -4500,
+      "maxZ": 4500,
+      "totalTowers": 7
+    },
+    {
+      "id": "outer",
+      "name": "外环大区",
+      "color": "YELLOW",
+      "minX": -6200,
+      "maxX": 6200,
+      "minZ": -6200,
+      "maxZ": 6200,
+      "totalTowers": 8
+    }
+  ],
+  "entries": []
+}
