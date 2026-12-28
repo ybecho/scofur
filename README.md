@@ -1,26 +1,12 @@
-# 更好的德雷马尔 (Better Drehmal) v1.0.2 — 1.20.1 Fabric
+# 更好的德雷马尔 (Better Drehmal) v2.2.1 — 1.20.1 Fabric
 
-面向《德雷马尔：神化》(MC 1.20.1 Fabric) 的原版风格探索辅助与进度归档模组。
+面向《德雷马尔：神化》(Minecraft 1.20.1 Fabric) 的**纯双端**星图成就、探索手记与收集物图鉴模组。
 
-## 本版新增与主要配置项
+## v2.2.1 更新内容
 
-- **发现地点 + 坐标组合显示**：阅读器顶部新增独立一行 `发现于: <地点>`（默认优先取玩家刚触发的 76 个中文原生探索地标，其次匹配 Wiki 索引地点名，最后兜底为大区名）。
-- **配置文件（全部设置收在 JSON 中，默认仅开启行者手记）**：
-  - `config/better_drehmal.json`：
-    - `codex.enabled`: 默认 `true`
-    - `villagerReroll.enabled`: 默认 `false`
-    - `loreRadar.enabled`: 默认 `false`
-  - `config/better_drehmal_client.json`：
-    - `codexBookNames`: 默认 `["德雷马尔行者手记"]`（仅限原版普通书 `minecraft:book` 改名）
-    - `showFoundLocation`: 默认 `true`（仅显示已找到/已归档物品的发现地点）
-    - `coordinateDisplayMode`: 默认 `"HIDDEN"`（隐藏全部坐标）；改为 `"FOUND_ONLY"` 时显示 `发现于: <地点> (x, y, z)`，未发现物品的坐标永不显示
-    - `uncompletedSpoilerMode`: 默认 `"NONE"`（可选 `"NONE"` / `"HINT"` / `"GUIDE"`；已完成成就仅保留风物介绍）
-    - `showInventoryButton` / `showPauseMenuButton`: 默认均为 `false`
-
-## 上传 GitHub 云端一键编译
-
-1. 新建仓库，解压本压缩包并将全部文件上传至仓库根目录。
-2. 进入 **Actions** 运行 `Build Better Drehmal (1.20.1 Fabric)`。
-3. 完成后在底部 **Artifacts** 可同时下载：
-   - `better-drehmal-1.20.1-fabric`（编译好的 `.jar`）
-   - `wiki-lore-index-check`（云端实际生成的 `lore_index.json`，可直接打开确认 `entries` 是否成功从 Wiki 拉到地点与坐标）。
+1. **高清原画级 UI 材质内置复刻（`assets/better_drehmal/textures/gui/`）**：
+   - `codex_shell.png`（960×660）：完整复刻古铜金雕饰外框、四角发光青色晶体宝石、青色古符文边框、八角星盘标题铭牌（无版本号）与底部状态栏。
+   - `codex_close_btn.png` / `codex_close_btn_hover.png`：位于右上角宝石左侧的矩形青铜 `关闭 (Esc)` 按钮。
+   - `codex_tab_active.png` / `codex_tab_inactive.png` + `codex_tab_icons.png`：顶部 4 个页签（总览统计 / 星图成就 / 剧情书库 / 收集物）及其高清专属图标。
+   - `codex_nodes.png`（512×128）+ `codex_controls.png`：高清圆形发光星图节点环与缩放控制按钮，等比自适应任何分辨率。
+2. **纯双端权威架构 + 外置 `config/better_drehmal/` 热重载**：支持 `/betterdrehmal reload`、服务端 GZIP 脱敏同步、UUID 私人池独立落盘可删除、全息防乱码拦截与 Mod Menu 适配（默认严格防剧透）。

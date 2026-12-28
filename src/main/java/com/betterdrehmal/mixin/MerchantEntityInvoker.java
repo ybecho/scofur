@@ -7,5 +7,5 @@ import org.spongepowered.asm.mixin.gen.Invoker;
 @Mixin(MerchantEntity.class)
 public interface MerchantEntityInvoker {
     @Invoker("fillRecipes")
-    void betterDrehmal$fillRecipes();
+    void betterdrehmal$invokeFillRecipes();
 }

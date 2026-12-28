@@ -2,91 +2,174 @@ package com.betterdrehmal.data;
 
 import java.util.*;
 
+/**
+ * Lightweight per-player unlock state persisted on the server at
+ * <world>/better_drehmal/players/<UUID>.json.
+ * Static titles, pages, coordinates, and metadata live exclusively in the server's
+ * master CatalogLoader; player files only record unlocked IDs and personal flags.
+ */
 public class PlayerCodexData {
-    public boolean starterCodexGranted = false;
+    public int schemaVersion = 3;
     public boolean codexOpened = false;
-
+    public boolean codexItemGranted = false;
     public int towersActivated = 0;
-    public int rerollLocks = 0;
-    public int rerollAutoBuys = 0;
 
-    public Set<String> unlockedAchievements = new LinkedHashSet<>();
-    public Set<String> collectedCustomItems = new LinkedHashSet<>();
-    public Set<String> collectedSecrets = new LinkedHashSet<>();
+    public Set<String> exploredCells = new LinkedHashSet<>();
     public Set<String> visitedRegions = new LinkedHashSet<>();
-    public Set<String> exploredCells = new HashSet<>();
-    public Set<String> ignoredContainers = new HashSet<>();
+    public Set<String> unlockedAchievements = new LinkedHashSet<>();
+    public Set<String> seenDiscoveryIds = new LinkedHashSet<>();
 
-    // 最近一次新触发的原生探索地标（用于给随后拾取/阅读的书自动标注中文发现地点）
-    public Set<String> seenDiscoveryIds = new HashSet<>();
+    /** Static index IDs (from lore_index.json / collectibles_catalog.json) already collected */
+    public Set<String> collectedStaticIds = new LinkedHashSet<>();
+    /** Collectible item IDs (from collectibles_catalog.json) already collected */
+    public Set<String> collectedCollectibles = new LinkedHashSet<>();
+    /** Per-deity devotion level (deityId -> level 0..maxLevel) */
+    public Map<String, Integer> deityDevotion = new LinkedHashMap<>();
+    /** Individual Terminus Tower IDs unlocked (from TowerCatalog) */
+    public Set<String> unlockedTowers = new LinkedHashSet<>();
+
     public String lastDiscoveryPlace = "";
-    public String lastDiscoveryDim = "minecraft:overworld";
+    public String lastDiscoveryDim = "";
     public int lastDiscoveryX = 0;
     public int lastDiscoveryY = 0;
     public int lastDiscoveryZ = 0;
+    public long lastDiscoveryTimestampMs = 0L;
 
-    public Map<String, ArchivedEntry> entries = new LinkedHashMap<>();
+    /**
+     * Authoritative unlock state map: staticId (from lore_index.json) -> personal flags.
+     * Never duplicates static book/holotext pages on disk.
+     */
+    public Map<String, EntryState> unlockedEntries = new LinkedHashMap<>();
 
-    public static class ArchivedEntry {
-        public String id = "";
-        public String title = "";
-        public String author = "";
-        public String entryType = "BOOK"; // BOOK / HOLOTEXT
-        public String sourceCarrier = "未知";
-        public String dimension = "minecraft:overworld";
-        public int x = 0;
-        public int y = 0;
-        public int z = 0;
-        public String regionId = "central";
-        public String regionName = "中央大区";
-        public String locationName = ""; // 具体发现地点（如：独孤港 / 佳百耶 / Wiki 地标名）
-        public String storyline = "散落纪事";
-        public List<String> pages = new ArrayList<>();
-        public long discoveredAt = 0L;
+    /** Legacy v2 field kept only for transparent one-time migration on load; cleared before save. */
+    @Deprecated
+    public Map<String, LegacyArchivedEntry> entries;
 
-        public String readState = "UNREAD";
-        public int lastPage = 0;
+    public static class EntryState {
+        public long unlockedAtMs = 0L;
+        public boolean read = false;
         public boolean favorite = false;
         public boolean hidden = false;
-        public String note = "";
 
-        public String joinedText() {
-            if (pages == null || pages.isEmpty()) return "";
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < pages.size(); i++) {
-                if (i > 0) sb.append("\n\n");
-                sb.append(pages.get(i));
-            }
-            return sb.toString();
+        public EntryState() {}
+
+        public EntryState(long unlockedAtMs) {
+            this.unlockedAtMs = unlockedAtMs;
         }
+    }
+
+    @Deprecated
+    public static class LegacyArchivedEntry {
+        public String id;
+        public String staticId;
+        public long archivedAtMs;
+        public boolean read;
+        public boolean favorite;
+        public boolean hidden;
+    }
+
+    /** Lightweight metadata summary resolved from master CatalogLoader + player EntryState */
+    public static class EntrySummary {
+        public String id;
+        public String staticId;
+        public String title;
+        public String author;
+        public String entryType;
+        public String sourceCarrier;
+        public String regionId;
+        public String locationName;
+        public String storyline;
+        public int foundX;
+        public int foundY;
+        public int foundZ;
+        public boolean read;
+        public boolean favorite;
+        public boolean hidden;
+        public int pageCount;
+
+        public static EntrySummary fromMaster(CatalogLoader.LoreIndexEntry master, EntryState state) {
+            EntrySummary s = new EntrySummary();
+            s.id = master.id;
+            s.staticId = master.id;
+            s.title = (master.title != null && !master.title.isBlank()) ? master.title
+                    : (master.locationName != null && !master.locationName.isBlank() ? master.locationName : master.id);
+            s.author = master.author != null ? master.author
+                    : ("HOLOTEXT".equals(master.type) ? "Avsohmic Holotext" : "");
+            s.entryType = master.type != null ? master.type : "BOOK";
+            s.sourceCarrier = (master.carrier != null && !master.carrier.isBlank()) ? master.carrier
+                    : ("HOLOTEXT".equals(s.entryType) ? "全息终端" : "书籍");
+            s.regionId = (master.regionId != null && !master.regionId.isBlank()) ? master.regionId : "central";
+            s.locationName = (master.locationName != null && !master.locationName.isBlank()) ? master.locationName : "未知地点";
+            s.storyline = (master.storyline != null && !master.storyline.isBlank()) ? master.storyline
+                    : ("HOLOTEXT".equals(s.entryType) ? "全息档案" : "书籍");
+            s.foundX = master.x;
+            s.foundY = master.y;
+            s.foundZ = master.z;
+            s.read = state != null && state.read;
+            s.favorite = state != null && state.favorite;
+            s.hidden = state != null && state.hidden;
+            s.pageCount = master.pages == null ? 0 : master.pages.size();
+            return s;
+        }
+    }
+
+    /** Compact sync payload sent to client */
+    public static class ClientSummaryPayload {
+        public String loreCatalogHash = "";
+        public int towersActivated;
+        public double explorationPercent;
+        public Set<String> visitedRegions = new LinkedHashSet<>();
+        public Set<String> unlockedAchievements = new LinkedHashSet<>();
+        public Set<String> collectedCollectibles = new LinkedHashSet<>();
+        public Map<String, Integer> deityDevotion = new LinkedHashMap<>();
+        public Set<String> unlockedTowers = new LinkedHashSet<>();
+        public List<EntrySummary> entries = new ArrayList<>();
+    }
+
+    public double getExplorationPercent() {
+        // 128x128 block cells across Drehmal (~2400 meaningful land cells)
+        double pct = (exploredCells.size() * 100.0) / 2400.0;
+        return Math.min(100.0, Math.round(pct * 10.0) / 10.0);
     }
 
     public int countBooks() {
         int c = 0;
-        for (ArchivedEntry e : entries.values()) {
-            if ("BOOK".equals(e.entryType)) c++;
+        for (String staticId : unlockedEntries.keySet()) {
+            CatalogLoader.LoreIndexEntry master = CatalogLoader.findLoreById(staticId);
+            if (master != null && "BOOK".equals(master.type)) c++;
         }
         return c;
     }
 
     public int countHolotexts() {
         int c = 0;
-        for (ArchivedEntry e : entries.values()) {
-            if ("HOLOTEXT".equals(e.entryType)) c++;
+        for (String staticId : unlockedEntries.keySet()) {
+            CatalogLoader.LoreIndexEntry master = CatalogLoader.findLoreById(staticId);
+            if (master != null && "HOLOTEXT".equals(master.type)) c++;
         }
         return c;
     }
 
-    public double getExplorationPercent() {
-        double pct = (exploredCells.size() / 4500.0) * 100.0;
-        return Math.min(100.0, Math.round(pct * 10.0) / 10.0);
-    }
-
-    public int countBooksInRegion(String regionId) {
-        int c = 0;
-        for (ArchivedEntry e : entries.values()) {
-            if (regionId.equals(e.regionId)) c++;
+    public ClientSummaryPayload toClientSummary() {
+        ClientSummaryPayload p = new ClientSummaryPayload();
+        p.loreCatalogHash = CatalogLoader.getLoreCatalogHash();
+        p.towersActivated = this.towersActivated;
+        p.explorationPercent = this.getExplorationPercent();
+        p.visitedRegions.addAll(this.visitedRegions);
+        p.unlockedAchievements.addAll(this.unlockedAchievements);
+        p.collectedCollectibles.addAll(this.collectedCollectibles);
+        if (this.deityDevotion != null) {
+            p.deityDevotion.putAll(this.deityDevotion);
         }
-        return c;
+        if (this.unlockedTowers != null) {
+            p.unlockedTowers.addAll(this.unlockedTowers);
+        }
+        for (Map.Entry<String, EntryState> kv : this.unlockedEntries.entrySet()) {
+            CatalogLoader.LoreIndexEntry master = CatalogLoader.findLoreById(kv.getKey());
+            if (master != null) {
+                p.entries.add(EntrySummary.fromMaster(master, kv.getValue()));
+            }
+        }
+        return p;
     }
 }

@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "better_drehmal",
   "version": "${version}",
-  "name": "更好的德雷马尔 (Better Drehmal)",
-  "description": "面向《德雷马尔：神化》(1.20.1 Fabric) 的原版风行者手记、防剧透成就统计、书与笔只读阅读器与可选村民刷新锁定模组。零注册表入侵，支持双端与单客户端降级。",
+  "name": "德雷马尔行记",
+  "description": "德雷马尔行记（Drehmal: Apotheosis 1.20.1 Fabric）——双端权威防剧透探索手记、星图成就、剧情书库、诸神信仰、终站传送塔网络与收集物图鉴。",
   "authors": [
-    "Better Drehmal"
+    "ybecho"
   ],
   "license": "MIT",
   "environment": "*",
@@ -15,15 +15,21 @@
     ],
     "client": [
       "com.betterdrehmal.BetterDrehmalClient"
+    ],
+    "modmenu": [
+      "com.betterdrehmal.client.compat.ModMenuCompat"
     ]
   },
   "mixins": [
     "better_drehmal.mixins.json"
   ],
   "depends": {
-    "fabricloader": ">=0.14.19",
+    "fabricloader": ">=0.15.0",
     "minecraft": "~1.20.1",
     "java": ">=17",
     "fabric-api": "*"
+  },
+  "suggests": {
+    "modmenu": "*"
   }
 }
