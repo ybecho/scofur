@@ -1,0 +1,51 @@
+{
+  "diorama.settings.explore_render": "Explore",
+  "diorama.settings.explore_section_render": "VRAM Tiering & Hardware Guard",
+  "diorama.settings.explore_section_radius": "Explore Radius & Heatmap",
+
+  "diorama.settings.explore_enabled": "Custom explore radius",
+  "diorama.settings.explore_enabled.tooltip": "Only reveal new map chunks within the custom radius below or inside unlocked regions.",
+  "diorama.settings.explore_radius": "Explore radius",
+  "diorama.settings.explore_radius.tooltip": "Accurate distance (in chunks) around the player that reveals unexplored map areas.",
+  "diorama.settings.explore_circular": "Circular explore area",
+  "diorama.settings.explore_circular.tooltip": "Use exact circular distance from the player to each chunk center. Turn off for a square chunk radius.",
+  "diorama.settings.explore_update_seen": "Update explored chunks",
+  "diorama.settings.explore_update_seen.tooltip": "Keep updating previously explored or unlocked-region chunks when they are within render distance.",
+
+  "diorama.settings.explore_cache_opt": "Tiered tile cache",
+  "diorama.settings.explore_cache_opt.tooltip": "Pins high-level overview tiles permanently in VRAM so explored areas never flicker to clouds while streaming lower LODs via LRU.",
+  "diorama.settings.explore_pinned_lod": "Pinned overview LOD",
+  "diorama.settings.explore_pinned_lod.tooltip": "Lowest LOD level permanently pinned in VRAM (11 = lowest VRAM .. 2 = sharpest). Each lower step ~4x VRAM; enable DXT5 compression to save ~75%.",
+  "diorama.settings.explore_streaming_limit": "Streaming tile cap",
+  "diorama.settings.explore_streaming_limit.tooltip": "Maximum number of unpinned lower-LOD tiles kept in VRAM before LRU eviction.",
+
+  "diorama.settings.explore_gpu_compression": "GPU compression (DXT5)",
+  "diorama.settings.explore_gpu_compression.tooltip": "Optional hardware S3TC/DXT5 texture compression (~75% VRAM reduction). Probed at runtime; unsupported drivers fall back safely to RGBA8.",
+  "diorama.settings.explore_gpu_compress_overview_only": "Compress overviews only",
+  "diorama.settings.explore_gpu_compress_overview_only.tooltip": "Compress LOD >= 1 overviews while keeping LOD 0 tiles lossless RGBA8.",
+
+  "diorama.settings.explore_auto_safety": "Auto safety guard",
+  "diorama.settings.explore_auto_safety.tooltip": "Automatically detects device RAM/VRAM constraints and safely falls back to lower-overhead settings to prevent crashes or OOM.",
+  "diorama.settings.explore_detect_recommend": "Detect & apply recommended",
+  "diorama.settings.explore_detect_recommend.tooltip": "Probes JVM heap, system RAM, GPU VRAM, and DXT5 support, then applies the optimal preset for this device.",
+  "diorama.settings.explore_detect_recommend.supported": "Auto-Tune (DXT5 OK)",
+  "diorama.settings.explore_detect_recommend.fallback": "Auto-Tune (Standard)",
+
+  "diorama.settings.explore_heatmap": "Dwell heatmap overlay",
+  "diorama.settings.explore_heatmap.tooltip": "Draws a low-VRAM 128x128 3D terrain-hugging dwell heatmap and shows dwell minutes on map hover.",
+  "diorama.settings.explore_heatmap_opacity": "Heatmap opacity",
+  "diorama.settings.explore_heatmap_opacity.tooltip": "Transparency of the dwell-time heatmap overlay.",
+
+  "diorama.settings.explore_region_system": "Region reveal system",
+  "diorama.settings.explore_region_system.tooltip": "Enables static region definitions (disconnected shapes, holes, overlapping borders), trigger framework, and map anchor icons.",
+  "diorama.settings.explore_background_prebake": "Silent background pre-bake",
+  "diorama.settings.explore_background_prebake.tooltip": "Gradually pre-bakes unrendered singleplayer world-save region tiles into a hidden cache (never baked twice) for instant reveal on unlock.",
+  "diorama.settings.explore_prebake_in_save": "Store pre-bake in world save",
+  "diorama.settings.explore_prebake_in_save.tooltip": "Keep singleplayer pre-baked tiles inside saves/<world>/diorama_explore/ so they travel with the world save.",
+  "diorama.settings.explore_unlock_cinematic": "Region unlock cinematic",
+  "diorama.settings.explore_unlock_cinematic.tooltip": "Plays the Genshin-style light beam, rising overhead camera, expanding shockwave ring, and map fog-sweep reveal animation.",
+
+  "diorama.map.dwell_less_min": "Dwell: < 1 min",
+  "diorama.map.dwell_min": "Dwell: %s min",
+  "diorama.map.dwell_hour_min": "Dwell: %sh %sm"
+}

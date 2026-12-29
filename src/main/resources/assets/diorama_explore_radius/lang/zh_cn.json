@@ -1,0 +1,51 @@
+{
+  "diorama.settings.explore_render": "探索渲染",
+  "diorama.settings.explore_section_render": "显存分级与设备安全",
+  "diorama.settings.explore_section_radius": "探索半径与热力图",
+
+  "diorama.settings.explore_enabled": "自定义探索绘制距离",
+  "diorama.settings.explore_enabled.tooltip": "开启后仅绘制玩家自定义半径内及已开放区域的新区块，不再直接按游戏视距铺开地图。",
+  "diorama.settings.explore_radius": "探索绘制半径",
+  "diorama.settings.explore_radius.tooltip": "以玩家为中心的精确探索距离（单位：区块，1 区块 = 16 格）。",
+  "diorama.settings.explore_circular": "圆形精确范围",
+  "diorama.settings.explore_circular.tooltip": "按玩家坐标到区块中心的精确圆形距离判定；关闭则按方形区块范围判定。",
+  "diorama.settings.explore_update_seen": "已探索区域允许刷新",
+  "diorama.settings.explore_update_seen.tooltip": "已探索或已开放区域的区块在游戏渲染距离内变化时仍会实时更新地图。",
+
+  "diorama.settings.explore_cache_opt": "分级瓦片缓存(防变云)",
+  "diorama.settings.explore_cache_opt.tooltip": "常驻保护高层概览瓦片永不淘汰（拖拽缩放绝不变云），底层高清瓦片按视口流式 LRU 加载。",
+  "diorama.settings.explore_pinned_lod": "常驻底图 LOD 层级",
+  "diorama.settings.explore_pinned_lod.tooltip": "常驻显存保护的最低 LOD（11 最省显存 → 2 最清晰）。注意每降 1 级显存约增 4 倍：12K 地图下 LOD 4 约 67MB、LOD 3 约 235MB、LOD 2 约 875MB（开启 DXT5 压缩后约降 75%）。",
+  "diorama.settings.explore_streaming_limit": "流式瓦片缓存上限",
+  "diorama.settings.explore_streaming_limit.tooltip": "非锁定底层瓦片（如 LOD 0/1/2）在显存中最多保留的数量，超出时按最近最少使用自动释放。",
+
+  "diorama.settings.explore_gpu_compression": "GPU 纹理压缩(DXT5)",
+  "diorama.settings.explore_gpu_compression.tooltip": "可选功能：使用显卡硬件 S3TC/DXT5 格式压缩地图瓦片，显存占用降低约 75%。启动时自动做 OpenGL 兼容探针检测，不支持的设备将自动安全回退为标准 RGBA8。",
+  "diorama.settings.explore_gpu_compress_overview_only": "仅压缩概览层(LOD>=1)",
+  "diorama.settings.explore_gpu_compress_overview_only.tooltip": "开启时仅压缩缩略图概览层，保留 LOD 0 高清瓦片无损画质；关闭则全部地图瓦片均启用压缩以极致省显存。",
+
+  "diorama.settings.explore_auto_safety": "性能安全自动回退",
+  "diorama.settings.explore_auto_safety.tooltip": "优先保证游戏稳定不爆内存/显存：检测到设置超出当前设备预算或堆内存告急时，自动降级至安全档位。",
+  "diorama.settings.explore_detect_recommend": "检测硬件并应用推荐配置",
+  "diorama.settings.explore_detect_recommend.tooltip": "自动探测 JVM 堆内存、物理内存、显卡显存与 DXT5 压缩支持，一键套用最适合本设备的常驻 LOD、流式上限与压缩策略。",
+  "diorama.settings.explore_detect_recommend.supported": "一键优化 (支持压缩)",
+  "diorama.settings.explore_detect_recommend.fallback": "一键优化 (标准模式)",
+
+  "diorama.settings.explore_heatmap": "停留热力图叠加层",
+  "diorama.settings.explore_heatmap.tooltip": "以低显存 128×128 贴图绘制 3D 贴地停留时长热力图，并在全屏地图悬停时显示停留分钟数。",
+  "diorama.settings.explore_heatmap_opacity": "热力图不透明度",
+  "diorama.settings.explore_heatmap_opacity.tooltip": "调节热力图叠加层的显色深浅。",
+
+  "diorama.settings.explore_region_system": "区域全开放系统",
+  "diorama.settings.explore_region_system.tooltip": "启用静态区域划分（支持不连片、空洞与交界重叠）、触发器框架与区域地标图标。",
+  "diorama.settings.explore_background_prebake": "单人后台渐进暗烘",
+  "diorama.settings.explore_background_prebake.tooltip": "单人游玩时低优先级后台逐步渲染未开放区域瓦片至独立隐藏缓存（绝不二次重复渲染），解锁区域时直接毫秒合图。",
+  "diorama.settings.explore_prebake_in_save": "预烘文件随存档保存",
+  "diorama.settings.explore_prebake_in_save.tooltip": "开启时将单人预烘瓦片与进度存在 saves/<存档>/diorama_explore/ 内，方便打包迁移存档；关闭则存于 Diorama 默认目录。",
+  "diorama.settings.explore_unlock_cinematic": "区域开放演出动画",
+  "diorama.settings.explore_unlock_cinematic.tooltip": "解锁区域时播放升起光柱、视角拉高俯视、光圈扩散及打开地图去雾揭示演出（可按指令取消）。",
+
+  "diorama.map.dwell_less_min": "停留时间: < 1 分钟",
+  "diorama.map.dwell_min": "停留时间: %s 分钟",
+  "diorama.map.dwell_hour_min": "停留时间: %s 小时 %s 分钟"
+}

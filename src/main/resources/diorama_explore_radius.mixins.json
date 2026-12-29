@@ -1,0 +1,22 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.diorama.exploreradius.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "client": [
+    "MapTileAccessor",
+    "MapTextureMixin",
+    "GlIdTextureMixin",
+    "MapLevelMixin",
+    "MapSessionMixin",
+    "MapViewportMixin",
+    "MapScreenMixin",
+    "SettingsScreenMixin",
+    "SettingsTabMixin",
+    "CameraMixin",
+    "MouseHandlerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
