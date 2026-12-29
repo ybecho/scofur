@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "dimension": "minecraft:overworld",
+  "regions": [
+    {
+      "id": "central_plains",
+      "name": "中央平原",
+      "subtitle": "初启之地",
+      "color": "#4CE8C0",
+      "icon": "statue",
+      "anchor": [0, 72, 0],
+      "shapes": [
+        {
+          "op": "include",
+          "type": "polygon",
+          "outer": [[-1200, -1200], [1200, -1200], [1200, 1200], [-1200, 1200]],
+          "holes": [
+            [[300, 300], [650, 300], [650, 650], [300, 650]]
+          ]
+        },
+        {
+          "op": "include",
+          "type": "circle",
+          "centerX": 1800,
+          "centerZ": -400,
+          "radius": 320
+        }
+      ],
+      "trigger": {
+        "mode": "any",
+        "intervalTicks": 20,
+        "conditions": [
+          {
+            "type": "custom",
+            "handler": "example:central_statue_activated",
+            "params": {
+              "statueId": "central_01"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "eastern_highlands",
+      "name": "东境高地",
+      "subtitle": "云海群峰",
+      "color": "#FFB84D",
+      "icon": "tower",
+      "anchor": [2200, 110, 200],
+      "shapes": [
+        {
+          "op": "include",
+          "type": "rect",
+          "minX": 1100,
+          "minZ": -1500,
+          "maxX": 3500,
+          "maxZ": 1800
+        },
+        {
+          "op": "exclude",
+          "type": "circle",
+          "centerX": 2600,
+          "centerZ": 900,
+          "radius": 240
+        }
+      ],
+      "trigger": {
+        "mode": "all",
+        "conditions": [
+          { "type": "manual_only" }
+        ]
+      }
+    }
+  ]
+}

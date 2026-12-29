@@ -1,35 +1,32 @@
 {
   "schemaVersion": 1,
-  "id": "better_drehmal",
+  "id": "diorama_explore_radius",
   "version": "${version}",
-  "name": "德雷马尔行记",
-  "description": "德雷马尔行记（Drehmal: Apotheosis 1.20.1 Fabric）——双端权威防剧透探索手记、星图成就、剧情书库、诸神信仰、终站传送塔网络与收集物图鉴。",
+  "name": "Diorama Explore Radius & Region Reveal",
+  "description": "Tiered LOD caching with optional GPU texture compression, hardware safety guard, region-based full reveal with silent pre-baking, multiplayer sync, dwell heatmap, and Genshin-style unlock cinematics for Diorama.",
   "authors": [
-    "ybecho"
+    "Custom Addon"
   ],
   "license": "MIT",
   "environment": "*",
   "entrypoints": {
     "main": [
-      "com.betterdrehmal.BetterDrehmalMod"
+      "dev.diorama.exploreradius.DioramaExploreCommonMod"
     ],
     "client": [
-      "com.betterdrehmal.BetterDrehmalClient"
-    ],
-    "modmenu": [
-      "com.betterdrehmal.client.compat.ModMenuCompat"
+      "dev.diorama.exploreradius.DioramaExploreRadiusMod"
     ]
   },
   "mixins": [
-    "better_drehmal.mixins.json"
+    "diorama_explore_radius.mixins.json"
   ],
   "depends": {
     "fabricloader": ">=0.15.0",
-    "minecraft": "~1.20.1",
+    "minecraft": "1.20.1",
     "java": ">=17",
     "fabric-api": "*"
   },
-  "suggests": {
-    "modmenu": "*"
+  "recommends": {
+    "diorama": ">=0.16.0"
   }
 }
