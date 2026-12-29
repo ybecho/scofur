@@ -152,9 +152,9 @@ public class CodexScreen extends Screen {
     private int sw(double pw) { return Math.max(1, (int) Math.round(pw * winW / (double) UiStyle.SHELL_TEX_W)); }
     private int sh(double ph) { return Math.max(1, (int) Math.round(ph * winH / (double) UiStyle.SHELL_TEX_H)); }
     /** Exact vertical text top-Y for centering Minecraft font (height 9, glyph visual height 8) around centerY */
-    private int textCenterY(int centerY) { return centerY - (this.font.fontHeight - 1) / 2; }
+    private int textCenterY(int centerY) { return centerY - (this.font.lineHeight - 1) / 2; }
     /** Exact vertical text top-Y for centering inside a box [boxY, boxY + boxH] */
-    private int textBoxCenterY(int boxY, int boxH) { return boxY + (boxH - (this.font.fontHeight - 1)) / 2; }
+    private int textBoxCenterY(int boxY, int boxH) { return boxY + (boxH - (this.font.lineHeight - 1)) / 2; }
 
     @Override
     protected void init() {
@@ -342,7 +342,7 @@ public class CodexScreen extends Screen {
         ctx.pose().pushPose();
         ctx.pose().translate(sx(524), sy(47), 0);
         ctx.pose().scale(titleScale, titleScale, 1.0f);
-        ctx.drawCenteredString(font, this.title, 0, -(font.fontHeight - 1) / 2, 0xFFF5E6C4);
+        ctx.drawCenteredString(font, this.title, 0, -(font.lineHeight - 1) / 2, 0xFFF5E6C4);
         ctx.pose().popPose();
 
         // 3. Top-right rectangular "关闭 (Esc)" button left of the top-right corner gemstone
@@ -569,7 +569,7 @@ public class CodexScreen extends Screen {
                     ctx.pose().pushPose();
                     ctx.pose().translate(midX, textTopY + 15, 0);
                     ctx.pose().scale(s, s, 1.0f);
-                    ctx.drawCenteredString(font, progLine, 0, -(font.fontHeight - 1) / 2, 0xFFD2E4F5);
+                    ctx.drawCenteredString(font, progLine, 0, -(font.lineHeight - 1) / 2, 0xFFD2E4F5);
                     ctx.pose().popPose();
                 }
             } else {

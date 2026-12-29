@@ -374,7 +374,7 @@ public class StarMapRenderer {
             if (unlocked || (WayfarerClientConfig.get().revealLockedIcons && !"NONE".equals(WayfarerClientConfig.get().uncompletedSpoilerMode))) {
                 ctx.renderItem(node.iconStack, nx - 8, ny - 8);
             } else {
-                ctx.drawCenteredString(tr, "?", nx, ny - (tr.fontHeight - 1) / 2, 0xFF8EA2C8);
+                ctx.drawCenteredString(tr, "?", nx, ny - (tr.lineHeight - 1) / 2, 0xFF8EA2C8);
             }
 
             if (zoom >= 0.55) {

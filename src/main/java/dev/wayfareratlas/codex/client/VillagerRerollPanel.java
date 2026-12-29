@@ -160,7 +160,7 @@ public class VillagerRerollPanel {
 
     public boolean mouseClicked(double mx, double my, int button) {
         if (keywordBox != null) {
-            boolean hitBox = inBox(mx, my, keywordBox.getX(), keywordBox.getY(), keywordBox.getWidth()(), keywordBox.getHeight());
+            boolean hitBox = inBox(mx, my, keywordBox.getX(), keywordBox.getY(), keywordBox.getWidth(), keywordBox.getHeight());
             keywordBox.setFocused(hitBox);
             if (hitBox && keywordBox.mouseClicked(mx, my, button)) return true;
         }
