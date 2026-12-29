@@ -1,4 +1,4 @@
-package dev.wayfareratlas.mixin;
+package dev.wayfareratlas.backend.diorama;
 
 import java.util.List;
 import java.util.Set;
@@ -8,11 +8,11 @@ import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
 /**
- * Conditional Mixin plugin that isolates optional map-backend mixins (e.g. Diorama) so the core
- * Wayfarer Atlas engine boots cleanly even when no third-party map mod is installed, or when
- * another map backend (Xaero's World Map, JourneyMap, etc.) is plugged in instead.
+ * Conditional Mixin plugin for the optional Diorama map-backend mixin config.
+ * Lives outside {@code dev.wayfareratlas.backend.diorama.mixin} to comply strictly with
+ * Sponge Mixin classloading rules, and imports zero Diorama classes.
  */
-public final class WayfarerMixinPlugin implements IMixinConfigPlugin {
+public final class DioramaMixinPlugin implements IMixinConfigPlugin {
     private boolean dioramaLoaded;
 
     @Override
@@ -27,10 +27,7 @@ public final class WayfarerMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        if (mixinClassName.startsWith("dev.wayfareratlas.backend.diorama.")) {
-            return this.dioramaLoaded;
-        }
-        return true;
+        return this.dioramaLoaded;
     }
 
     @Override

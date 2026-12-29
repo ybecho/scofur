@@ -1,4 +1,4 @@
-name: Build Diorama Explore Radius (1.20.1 Fabric)
+name: Build Wayfarer Atlas (1.20.1 Fabric)
 
 on:
   push:
@@ -29,7 +29,7 @@ jobs:
       - name: Upload built mod JAR
         uses: actions/upload-artifact@v4
         with:
-          name: diorama-explore-radius-1.20.1-fabric
+          name: wayfarer-atlas-1.20.1-fabric
           path: |
             build/libs/*.jar
             !build/libs/*-sources.jar

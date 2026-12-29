@@ -21,7 +21,8 @@
     ]
   },
   "mixins": [
-    "wayfarer_atlas.mixins.json"
+    "wayfarer_atlas.mixins.json",
+    "wayfarer_atlas.diorama.mixins.json"
   ],
   "depends": {
     "fabricloader": ">=0.15.0",

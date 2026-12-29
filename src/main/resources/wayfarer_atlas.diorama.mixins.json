@@ -1,0 +1,21 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "dev.wayfareratlas.backend.diorama.mixin",
+  "plugin": "dev.wayfareratlas.backend.diorama.DioramaMixinPlugin",
+  "compatibilityLevel": "JAVA_17",
+  "client": [
+    "MapTileAccessor",
+    "MapTextureMixin",
+    "GlIdTextureMixin",
+    "MapLevelMixin",
+    "MapSessionMixin",
+    "MapViewportMixin",
+    "MapScreenMixin",
+    "SettingsScreenMixin",
+    "SettingsTabMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

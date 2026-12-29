@@ -1,27 +1,17 @@
 {
   "required": true,
   "minVersion": "0.8",
-  "package": "dev.wayfareratlas",
-  "plugin": "dev.wayfareratlas.mixin.WayfarerMixinPlugin",
+  "package": "dev.wayfareratlas.mixin",
   "compatibilityLevel": "JAVA_17",
   "mixins": [
-    "mixin.ServerFunctionManagerMixin",
-    "mixin.MerchantEntityInvoker",
-    "mixin.MerchantScreenHandlerAccessor"
+    "ServerFunctionManagerMixin",
+    "MerchantEntityInvoker",
+    "MerchantScreenHandlerAccessor"
   ],
   "client": [
-    "mixin.CameraMixin",
-    "mixin.MouseHandlerMixin",
-    "mixin.MerchantScreenMixin",
-    "backend.diorama.mixin.MapTileAccessor",
-    "backend.diorama.mixin.MapTextureMixin",
-    "backend.diorama.mixin.GlIdTextureMixin",
-    "backend.diorama.mixin.MapLevelMixin",
-    "backend.diorama.mixin.MapSessionMixin",
-    "backend.diorama.mixin.MapViewportMixin",
-    "backend.diorama.mixin.MapScreenMixin",
-    "backend.diorama.mixin.SettingsScreenMixin",
-    "backend.diorama.mixin.SettingsTabMixin"
+    "CameraMixin",
+    "MouseHandlerMixin",
+    "MerchantScreenMixin"
   ],
   "injectors": {
     "defaultRequire": 1
