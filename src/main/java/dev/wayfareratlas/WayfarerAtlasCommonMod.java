@@ -64,7 +64,7 @@ import org.slf4j.LoggerFactory;
  */
 public final class WayfarerAtlasCommonMod implements ModInitializer {
     public static final String MOD_ID = "wayfarer_atlas";
-    public static final String MOD_VERSION = "1.0.1";
+    public static final String MOD_VERSION = "1.0.2";
     public static final Logger LOGGER = LoggerFactory.getLogger("wayfarer-atlas");
 
     public static final Item WAYFARER_CODEX_ITEM = new WayfarerCodexItem(

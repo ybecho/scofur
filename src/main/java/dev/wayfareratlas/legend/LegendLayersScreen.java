@@ -81,7 +81,7 @@ public final class LegendLayersScreen extends Screen {
         this.inspH = innerH;
 
         this.rebuildTreeRows();
-        this.rebuildWidgets();
+        this.rebuildLayerWidgets();
     }
 
     private void rebuildTreeRows() {
@@ -102,7 +102,7 @@ public final class LegendLayersScreen extends Screen {
         this.scrollPx = Mth.clamp(this.scrollPx, 0, this.maxScrollPx);
     }
 
-    private void rebuildWidgets() {
+    private void rebuildLayerWidgets() {
         this.clearWidgets();
         this.renameBox = null;
 
@@ -122,14 +122,14 @@ public final class LegendLayersScreen extends Screen {
                 this.selectedLayerId = this.cfg.layers.get(0).id;
             }
             this.rebuildTreeRows();
-            this.rebuildWidgets();
+            this.rebuildLayerWidgets();
         }).bounds(right - 56, btnY, 56, 20).build();
         this.addRenderableWidget(resetBtn);
         right -= 60;
 
         Button showAllBtn = Button.builder(Component.translatable("wayfarer_atlas.legend.show_all"), b -> {
             this.cfg.setAllVisible(true);
-            this.rebuildWidgets();
+            this.rebuildLayerWidgets();
         }).bounds(right - 44, btnY, 44, 20).build();
         this.addRenderableWidget(showAllBtn);
         right -= 48;
@@ -140,7 +140,7 @@ public final class LegendLayersScreen extends Screen {
             this.selectedFolderId = created.id;
             this.rebuildTreeRows();
             this.scrollPx = this.maxScrollPx;
-            this.rebuildWidgets();
+            this.rebuildLayerWidgets();
         }).bounds(right - 68, btnY, 68, 20).build();
         this.addRenderableWidget(newFolderBtn);
 
@@ -159,7 +159,7 @@ public final class LegendLayersScreen extends Screen {
                 Component.literal(effVis ? "显示状态: 已开启" : (selLayer.visible ? "显示状态: 被分组隐藏" : "显示状态: 已隐藏")),
                 b -> {
                     this.cfg.setLayerVisible(selLayer.id, !selLayer.visible);
-                    this.rebuildWidgets();
+                    this.rebuildLayerWidgets();
                 }
             ).bounds(ix, y, iw, 18).build());
             y += 22;
@@ -172,7 +172,7 @@ public final class LegendLayersScreen extends Screen {
                 b -> {
                     this.cfg.cycleLayerFolder(selLayer.id);
                     this.rebuildTreeRows();
-                    this.rebuildWidgets();
+                    this.rebuildLayerWidgets();
                 }
             ).bounds(ix, y, iw, 18).build());
             y += 22;
@@ -182,22 +182,22 @@ public final class LegendLayersScreen extends Screen {
             this.addRenderableWidget(Button.builder(Component.literal("置顶"), b -> {
                 this.cfg.bringLayerToTop(selLayer.id);
                 this.rebuildTreeRows();
-                this.rebuildWidgets();
+                this.rebuildLayerWidgets();
             }).bounds(ix, y, qW, 18).build());
             this.addRenderableWidget(Button.builder(Component.literal("上移"), b -> {
                 this.cfg.moveLayerZ(selLayer.id, 1);
                 this.rebuildTreeRows();
-                this.rebuildWidgets();
+                this.rebuildLayerWidgets();
             }).bounds(ix + qW + 2, y, qW, 18).build());
             this.addRenderableWidget(Button.builder(Component.literal("下移"), b -> {
                 this.cfg.moveLayerZ(selLayer.id, -1);
                 this.rebuildTreeRows();
-                this.rebuildWidgets();
+                this.rebuildLayerWidgets();
             }).bounds(ix + (qW + 2) * 2, y, qW, 18).build());
             this.addRenderableWidget(Button.builder(Component.literal("置底"), b -> {
                 this.cfg.sendLayerToBottom(selLayer.id);
                 this.rebuildTreeRows();
-                this.rebuildWidgets();
+                this.rebuildLayerWidgets();
             }).bounds(ix + (qW + 2) * 3, y, iw - (qW + 2) * 3, 18).build());
             y += 24;
 
@@ -210,7 +210,7 @@ public final class LegendLayersScreen extends Screen {
                         selLayer.opacity = Math.max(20, selLayer.opacity - 10);
                         this.cfg.applyExternal(selLayer);
                         MapLayerConfig.save();
-                        this.rebuildWidgets();
+                        this.rebuildLayerWidgets();
                     }
                 ).bounds(ix, y, halfW, 18).build());
                 this.addRenderableWidget(Button.builder(
@@ -219,7 +219,7 @@ public final class LegendLayersScreen extends Screen {
                         selLayer.opacity = Math.min(100, selLayer.opacity + 10);
                         this.cfg.applyExternal(selLayer);
                         MapLayerConfig.save();
-                        this.rebuildWidgets();
+                        this.rebuildLayerWidgets();
                     }
                 ).bounds(ix + halfW + 4, y, iw - halfW - 4, 18).build());
                 y += 22;
@@ -230,7 +230,7 @@ public final class LegendLayersScreen extends Screen {
                         b -> {
                             selLayer.iconScale = Math.max(70, selLayer.iconScale - 10);
                             MapLayerConfig.save();
-                            this.rebuildWidgets();
+                            this.rebuildLayerWidgets();
                         }
                     ).bounds(ix, y, halfW, 18).build());
                     this.addRenderableWidget(Button.builder(
@@ -238,7 +238,7 @@ public final class LegendLayersScreen extends Screen {
                         b -> {
                             selLayer.iconScale = Math.min(160, selLayer.iconScale + 10);
                             MapLayerConfig.save();
-                            this.rebuildWidgets();
+                            this.rebuildLayerWidgets();
                         }
                     ).bounds(ix + halfW + 4, y, iw - halfW - 4, 18).build());
                     y += 22;
@@ -249,7 +249,7 @@ public final class LegendLayersScreen extends Screen {
                             b -> {
                                 selLayer.showLocked = !selLayer.showLocked;
                                 MapLayerConfig.save();
-                                this.rebuildWidgets();
+                                this.rebuildLayerWidgets();
                             }
                         ).bounds(ix, y, iw, 18).build());
                         y += 22;
@@ -267,7 +267,7 @@ public final class LegendLayersScreen extends Screen {
                 if (this.renameBox != null && !this.renameBox.getValue().isBlank()) {
                     selLayer.name = this.renameBox.getValue().trim();
                     MapLayerConfig.save();
-                    this.rebuildWidgets();
+                    this.rebuildLayerWidgets();
                 }
             }).bounds(ix + boxW + 4, y, 38, 18).build());
         } else if (selFolder != null) {
@@ -276,7 +276,7 @@ public final class LegendLayersScreen extends Screen {
                 Component.literal(selFolder.visible ? "整组显示: 开启" : "整组显示: 隐藏"),
                 b -> {
                     this.cfg.setFolderVisible(selFolder.id, !selFolder.visible);
-                    this.rebuildWidgets();
+                    this.rebuildLayerWidgets();
                 }
             ).bounds(ix, y, iw, 18).build());
             y += 22;
@@ -285,12 +285,12 @@ public final class LegendLayersScreen extends Screen {
             this.addRenderableWidget(Button.builder(Component.literal("分组上移"), b -> {
                 this.cfg.moveFolder(selFolder.id, -1);
                 this.rebuildTreeRows();
-                this.rebuildWidgets();
+                this.rebuildLayerWidgets();
             }).bounds(ix, y, halfW, 18).build());
             this.addRenderableWidget(Button.builder(Component.literal("分组下移"), b -> {
                 this.cfg.moveFolder(selFolder.id, 1);
                 this.rebuildTreeRows();
-                this.rebuildWidgets();
+                this.rebuildLayerWidgets();
             }).bounds(ix + halfW + 4, y, iw - halfW - 4, 18).build());
             y += 22;
 
@@ -316,7 +316,7 @@ public final class LegendLayersScreen extends Screen {
                 if (this.renameBox != null && !this.renameBox.getValue().isBlank()) {
                     this.cfg.renameFolder(selFolder.id, this.renameBox.getValue());
                     this.rebuildTreeRows();
-                    this.rebuildWidgets();
+                    this.rebuildLayerWidgets();
                 }
             }).bounds(ix + boxW + 4, y, 38, 18).build());
             y += 24;
@@ -329,7 +329,7 @@ public final class LegendLayersScreen extends Screen {
                         this.selectedLayerId = this.cfg.layers.get(0).id;
                     }
                     this.rebuildTreeRows();
-                    this.rebuildWidgets();
+                    this.rebuildLayerWidgets();
                 }).bounds(ix, y, iw, 18).build());
             }
         }
@@ -572,7 +572,7 @@ public final class LegendLayersScreen extends Screen {
                             }
                         }
                         this.rebuildTreeRows();
-                        this.rebuildWidgets();
+                        this.rebuildLayerWidgets();
                         return true;
                     }
                     curY += rowH;
