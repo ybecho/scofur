@@ -1,0 +1,443 @@
+{
+  "dataVersion": 1,
+  "storageNamespaces": [
+    "terminus",
+    "waypoints"
+  ],
+  "milestoneFloors": [
+    {
+      "advancementId": "drehmal:story/all_towers",
+      "ratio": 1.0,
+      "minCount": 0
+    },
+    {
+      "advancementId": "drehmal:story/three_quarters_towers",
+      "ratio": 0.75,
+      "minCount": 0
+    },
+    {
+      "advancementId": "drehmal:story/half_towers",
+      "ratio": 0.5,
+      "minCount": 0
+    },
+    {
+      "advancementId": "drehmal:story/quarter_towers",
+      "ratio": 0.25,
+      "minCount": 0
+    },
+    {
+      "advancementId": "drehmal:story/first_tower",
+      "ratio": 0.0,
+      "minCount": 1
+    }
+  ],
+  "waypoints": [
+    {
+      "id": "capital_valley",
+      "regionId": "central",
+      "nameZh": "中央谷地",
+      "nameEn": "Capital Valley",
+      "x": 559,
+      "y": 129,
+      "z": 1177,
+      "hint": "位于中央谷地东侧高地，俯瞰王都大道",
+      "matchKeys": [
+        "capital",
+        "capval",
+        "capital_valley"
+      ]
+    },
+    {
+      "id": "gulf_of_drehmal",
+      "regionId": "central",
+      "nameZh": "德雷马尔大海湾",
+      "nameEn": "Gulf of Drehmal",
+      "x": 460,
+      "y": 97,
+      "z": -389,
+      "hint": "矗立于德雷马尔大海湾沿岸丘陵",
+      "matchKeys": [
+        "gulf",
+        "gulf_of_drehmal"
+      ]
+    },
+    {
+      "id": "palisades_heath",
+      "regionId": "central",
+      "nameZh": "帕利塞德荒原",
+      "nameEn": "Palisades Heath",
+      "x": -155,
+      "y": 101,
+      "z": 2550,
+      "hint": "位于帕利塞德荒原南缘，邻近德雷华神殿",
+      "matchKeys": [
+        "palisades",
+        "heath",
+        "palisades_heath"
+      ]
+    },
+    {
+      "id": "avsal",
+      "regionId": "central",
+      "nameZh": "阿夫萨尔",
+      "nameEn": "Av'Sal",
+      "x": -255,
+      "y": 119,
+      "z": 1643,
+      "hint": "位于中央谷地西部的阿夫萨尔遗迹周边",
+      "matchKeys": [
+        "avsal",
+        "av_sal"
+      ]
+    },
+    {
+      "id": "merijool",
+      "regionId": "west",
+      "nameZh": "梅瑞乔尔",
+      "nameEn": "Merijool",
+      "x": -1302,
+      "y": 152,
+      "z": -943,
+      "hint": "位于梅瑞乔尔炽热岩地的高台之上",
+      "matchKeys": [
+        "merijool"
+      ]
+    },
+    {
+      "id": "casai",
+      "regionId": "west",
+      "nameZh": "卡塞",
+      "nameEn": "Casai",
+      "x": -2776,
+      "y": 144,
+      "z": -1320,
+      "hint": "位于卡塞荒漠与剧场遗迹以北",
+      "matchKeys": [
+        "casai"
+      ]
+    },
+    {
+      "id": "mount_ebonfire",
+      "regionId": "west",
+      "nameZh": "黑焰山",
+      "nameEn": "Mount Ebonfire",
+      "x": -2846,
+      "y": 179,
+      "z": 213,
+      "hint": "坐落于黑焰山火山斜坡高处",
+      "matchKeys": [
+        "ebonfire",
+        "mount_ebonfire"
+      ]
+    },
+    {
+      "id": "ebony_veldt",
+      "regionId": "west",
+      "nameZh": "乌木草原",
+      "nameEn": "The Ebony Veldt",
+      "x": -2157,
+      "y": 90,
+      "z": 1126,
+      "hint": "位于乌木草原开阔平原中央",
+      "matchKeys": [
+        "veldt",
+        "ebony_veldt"
+      ]
+    },
+    {
+      "id": "anyr_nogur",
+      "regionId": "west",
+      "nameZh": "安尔诺格尔",
+      "nameEn": "Anyr'Nogur",
+      "x": -3351,
+      "y": 217,
+      "z": 2234,
+      "hint": "高耸于安尔诺格尔绝壁峰顶",
+      "matchKeys": [
+        "anyr",
+        "anyr_nogur",
+        "nogur"
+      ]
+    },
+    {
+      "id": "nimahj_swamp",
+      "regionId": "west",
+      "nameZh": "尼马杰沼泽",
+      "nameEn": "Nimahj Swamp",
+      "x": -2244,
+      "y": 214,
+      "z": 2011,
+      "hint": "俯瞰尼马杰沼泽的高崖尖塔",
+      "matchKeys": [
+        "nimahj",
+        "swamp"
+      ]
+    },
+    {
+      "id": "north_tharxax",
+      "regionId": "west",
+      "nameZh": "北塔克萨斯",
+      "nameEn": "North Tharxax",
+      "x": -1356,
+      "y": 210,
+      "z": 1775,
+      "hint": "位于北塔克萨斯岩山高地",
+      "matchKeys": [
+        "north_tharxax",
+        "ntharxax"
+      ]
+    },
+    {
+      "id": "south_tharxax",
+      "regionId": "west",
+      "nameZh": "南塔克萨斯",
+      "nameEn": "South Tharxax",
+      "x": -2453,
+      "y": 94,
+      "z": 3661,
+      "hint": "位于南塔克萨斯平原河谷旁",
+      "matchKeys": [
+        "south_tharxax",
+        "stharxax"
+      ]
+    },
+    {
+      "id": "the_carmine",
+      "regionId": "west",
+      "nameZh": "猩红之地",
+      "nameEn": "The Carmine",
+      "x": -2562,
+      "y": 146,
+      "z": 4839,
+      "hint": "矗立于猩红之地赤岩山脊",
+      "matchKeys": [
+        "carmine",
+        "the_carmine"
+      ]
+    },
+    {
+      "id": "hellcrags",
+      "regionId": "west",
+      "nameZh": "地狱峭壁",
+      "nameEn": "Hellcrags",
+      "x": -4269,
+      "y": 78,
+      "z": 6025,
+      "hint": "深藏于西南极境地狱峭壁峡谷中",
+      "matchKeys": [
+        "hellcrags",
+        "hellcrag"
+      ]
+    },
+    {
+      "id": "lorahn_kahl",
+      "regionId": "west",
+      "nameZh": "罗兰开尔",
+      "nameEn": "Lorahn'Kahl",
+      "x": -1022,
+      "y": 134,
+      "z": 4875,
+      "hint": "位于南部罗兰开尔高地",
+      "matchKeys": [
+        "lorahn",
+        "lorahn_kahl",
+        "kahl"
+      ]
+    },
+    {
+      "id": "faehrcyle",
+      "regionId": "east",
+      "nameZh": "法尔西尔",
+      "nameEn": "Faehrcyle",
+      "x": 2595,
+      "y": 98,
+      "z": -3330,
+      "hint": "位于东北法尔西尔冰雪林地",
+      "matchKeys": [
+        "faehrcyle"
+      ]
+    },
+    {
+      "id": "frozen_bite",
+      "regionId": "east",
+      "nameZh": "冻咬之地",
+      "nameEn": "The Frozen Bite",
+      "x": 5460,
+      "y": 105,
+      "z": -3024,
+      "hint": "位于极东北冻咬之地冰原",
+      "matchKeys": [
+        "frozen_bite",
+        "frozenbite"
+      ]
+    },
+    {
+      "id": "akhlo_rohma",
+      "regionId": "east",
+      "nameZh": "亚克露洛玛",
+      "nameEn": "Akhlo'Rohma",
+      "x": 1898,
+      "y": 161,
+      "z": -1277,
+      "hint": "位于亚克露洛玛沙丘高岩之上",
+      "matchKeys": [
+        "akhlo",
+        "rohma",
+        "akhlo_rohma"
+      ]
+    },
+    {
+      "id": "veruhkt_plateau",
+      "regionId": "east",
+      "nameZh": "维鲁特高原",
+      "nameEn": "Veruhkt Plateau",
+      "x": 3953,
+      "y": 245,
+      "z": -1881,
+      "hint": "耸立于维鲁特高原云端峭壁",
+      "matchKeys": [
+        "veruhkt",
+        "veruhkt_plateau"
+      ]
+    },
+    {
+      "id": "highfall_tundra",
+      "regionId": "east",
+      "nameZh": "高落苔原",
+      "nameEn": "Highfall Tundra",
+      "x": 5423,
+      "y": 154,
+      "z": -1388,
+      "hint": "位于东部高落苔原风雪高地",
+      "matchKeys": [
+        "highfall",
+        "tundra"
+      ]
+    },
+    {
+      "id": "grand_pike_canyon",
+      "regionId": "east",
+      "nameZh": "大矛峡谷",
+      "nameEn": "Grand Pike Canyon",
+      "x": 3855,
+      "y": 120,
+      "z": -673,
+      "hint": "位于大矛峡谷险峻崖畔",
+      "matchKeys": [
+        "grand_pike",
+        "pike"
+      ]
+    },
+    {
+      "id": "purity_peaks",
+      "regionId": "east",
+      "nameZh": "白净山峰",
+      "nameEn": "Purity Peaks",
+      "x": 2040,
+      "y": 116,
+      "z": 609,
+      "hint": "坐落于白净山峰雪麓",
+      "matchKeys": [
+        "purity",
+        "purity_peaks"
+      ]
+    },
+    {
+      "id": "spearhead_forest",
+      "regionId": "east",
+      "nameZh": "尖矛森林",
+      "nameEn": "Spearhead Forest",
+      "x": 4125,
+      "y": 174,
+      "z": 1197,
+      "hint": "耸立于尖矛森林巨木冠层之上",
+      "matchKeys": [
+        "spearhead"
+      ]
+    },
+    {
+      "id": "north_heartwood",
+      "regionId": "east",
+      "nameZh": "心木森林（北部）",
+      "nameEn": "North Heartwood",
+      "x": 1706,
+      "y": 232,
+      "z": 2371,
+      "hint": "高踞心木森林北部巨树树冠间",
+      "matchKeys": [
+        "north_heartwood",
+        "nheartwood",
+        "heartwood"
+      ]
+    },
+    {
+      "id": "south_heartwood",
+      "regionId": "east",
+      "nameZh": "心木森林（南部）",
+      "nameEn": "South Heartwood",
+      "x": 1884,
+      "y": 76,
+      "z": 3733,
+      "hint": "位于心木森林南部林地深处",
+      "matchKeys": [
+        "south_heartwood",
+        "sheartwood"
+      ]
+    },
+    {
+      "id": "black_jungle",
+      "regionId": "east",
+      "nameZh": "漆黑丛林",
+      "nameEn": "The Black Jungle",
+      "x": 4428,
+      "y": 154,
+      "z": 3275,
+      "hint": "隐匿于东南漆黑丛林高台",
+      "matchKeys": [
+        "black_jungle",
+        "jungle"
+      ]
+    },
+    {
+      "id": "island_of_dusk",
+      "regionId": "outer",
+      "nameZh": "黄昏岛",
+      "nameEn": "Island of Dusk",
+      "x": -2098,
+      "y": 120,
+      "z": -3812,
+      "hint": "位于北海西北方向的黄昏岛主峰",
+      "matchKeys": [
+        "dusk",
+        "island_of_dusk"
+      ]
+    },
+    {
+      "id": "island_of_dawn",
+      "regionId": "outer",
+      "nameZh": "黎明岛",
+      "nameEn": "Island of Dawn",
+      "x": -1006,
+      "y": 136,
+      "z": -4034,
+      "hint": "位于北海正北方向的黎明岛高地",
+      "matchKeys": [
+        "dawn",
+        "island_of_dawn"
+      ]
+    },
+    {
+      "id": "sahd",
+      "regionId": "outer",
+      "nameZh": "萨德岛",
+      "nameEn": "Sahd",
+      "x": 5020,
+      "y": 186,
+      "z": 5626,
+      "hint": "位于东南远海萨德岛峭壁之上",
+      "matchKeys": [
+        "sahd"
+      ]
+    }
+  ]
+}

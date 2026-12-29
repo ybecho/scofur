@@ -1,0 +1,126 @@
+{
+  "dataVersion": 1,
+  "deities": [
+    {
+      "id": "drehmal",
+      "name": "德雷马尔",
+      "title": "界缚之蛇 · 守护与自然",
+      "shrineLocation": "德雷华神殿（帕利塞德荒原）",
+      "maxLevel": 3,
+      "accentColor": 4283875953,
+      "likedOfferings": "橡树树苗、甜浆果、床、藤蔓",
+      "lovedOfferings": "孢子花、牛奶桶、发光浆果、杜鹃花丛",
+      "adoredOfferings": "草方块、音乐唱片 (Cat)、金苹果"
+    },
+    {
+      "id": "virtuo",
+      "name": "维图奥",
+      "title": "秩序之神 · 铸造与法则",
+      "shrineLocation": "维图奥熔窑（漆黑丛林）",
+      "maxLevel": 4,
+      "accentColor": 4293445722,
+      "likedOfferings": "干海带、西瓜、秩序之焰灯笼",
+      "lovedOfferings": "秩序之焰营火、闪烁的西瓜片",
+      "adoredOfferings": "钻石、音乐唱片 (Far)"
+    },
+    {
+      "id": "maelihs",
+      "name": "梅里斯",
+      "title": "混沌之神 · 破坏与狂乱",
+      "shrineLocation": "墓穴祭坛（拉维洛斯 / 猩红峡谷）",
+      "maxLevel": 4,
+      "accentColor": 4292430422,
+      "likedOfferings": "红石块、金胡萝卜、锁链",
+      "lovedOfferings": "钟、TNT",
+      "adoredOfferings": "重生锚、音乐唱片 (Chirp)"
+    },
+    {
+      "id": "khive",
+      "name": "凯弗",
+      "title": "奥术古象 · 知识与秘法",
+      "shrineLocation": "伊特德阶梯金字塔（中央谷地）",
+      "maxLevel": 4,
+      "accentColor": 4289755376,
+      "likedOfferings": "末影珍珠、书、雕纹石砖",
+      "lovedOfferings": "青金石块、虚无之眼",
+      "adoredOfferings": "不稳定原初触媒、音乐唱片 (Mellohi)"
+    },
+    {
+      "id": "dahr",
+      "name": "达尔",
+      "title": "深渊古象 · 海洋与潮汐",
+      "shrineLocation": "孤寂港（南部心木林）",
+      "maxLevel": 4,
+      "accentColor": 4282033880,
+      "likedOfferings": "热带鱼、墨囊、海泡菜",
+      "lovedOfferings": "河豚、海晶碎片",
+      "adoredOfferings": "鹦鹉螺壳"
+    },
+    {
+      "id": "rihelma",
+      "name": "瑞荷玛",
+      "title": "星升古龙 · 苍穹与星辰",
+      "shrineLocation": "星升堡垒（黎明岛）",
+      "maxLevel": 4,
+      "accentColor": 4286310655,
+      "likedOfferings": "光灵箭、铜锭、羽毛",
+      "lovedOfferings": "望远镜、时钟",
+      "adoredOfferings": "月长石、音乐唱片 (Stal)"
+    },
+    {
+      "id": "taihgel",
+      "name": "泰格尔",
+      "title": "地陨古龙 · 磐石与熔岩",
+      "shrineLocation": "沃科诺里（大矛峡谷）",
+      "maxLevel": 4,
+      "accentColor": 4292444741,
+      "likedOfferings": "岩浆块、燧石、下界石英",
+      "lovedOfferings": "荧石、黑曜石",
+      "adoredOfferings": "海龟蛋、音乐唱片 (Blocks)"
+    },
+    {
+      "id": "vayniklah",
+      "name": "薇妮克拉",
+      "title": "丰饶之象 · 生命与花木",
+      "shrineLocation": "花枝神殿（马拉扎 / 亚克露洛玛）",
+      "maxLevel": 4,
+      "accentColor": 4286240363,
+      "likedOfferings": "向日葵、鸡蛋、仙人掌",
+      "lovedOfferings": "蜜脾、发酵蛛眼",
+      "adoredOfferings": "金苹果、音乐唱片 (Strad)"
+    },
+    {
+      "id": "voynahla",
+      "name": "沃纳拉",
+      "title": "凋零之象 · 终末与死亡",
+      "shrineLocation": "枯竭之井（卡塞）",
+      "maxLevel": 4,
+      "accentColor": 4287396520,
+      "likedOfferings": "枯萎的灌木、腐肉、骨头",
+      "lovedOfferings": "毒马铃薯、幽冥玫瑰",
+      "adoredOfferings": "幽冥骷髅头颅、音乐唱片 (Ward)"
+    },
+    {
+      "id": "lai",
+      "name": "莱",
+      "title": "烈焰之象 · 炽热与光明",
+      "shrineLocation": "永焰神龛（梅瑞乔尔）",
+      "maxLevel": 4,
+      "accentColor": 4293950271,
+      "likedOfferings": "灯笼、营火、火药",
+      "lovedOfferings": "南瓜灯、岩浆膏",
+      "adoredOfferings": "熔岩桶、音乐唱片 (Wait)"
+    },
+    {
+      "id": "loe",
+      "name": "洛伊",
+      "title": "凛冬之象 · 寒霜与晶石",
+      "shrineLocation": "晶柱长廊（施隆科 / 法尔西尔）",
+      "maxLevel": 4,
+      "accentColor": 4286895349,
+      "likedOfferings": "皮革、发光地衣、玻璃",
+      "lovedOfferings": "兔子脚、神圣寒冰 (蓝冰)",
+      "adoredOfferings": "细雪桶、音乐唱片 (Mall)"
+    }
+  ]
+}

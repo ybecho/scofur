@@ -1,0 +1,44 @@
+{
+  "interceptors": [
+    {
+      "id": "terminus_first_warp",
+      "matchFunction": "terminus:teleport_from_tower/{key}_terminus",
+      "conditionExpr": "score('{key}', 'towers') == 0",
+      "cancelOriginal": true,
+      "runInstead": "terminus:unlock_tower/{key}_unlock",
+      "fallbackScoreObjective": "towers",
+      "forceLoadDimension": "minecraft:overworld",
+      "forceLoadChunkBoxes": [
+        [
+          1650,
+          -10,
+          1659,
+          -3
+        ]
+      ],
+      "regionMap": {
+        "av_sal": "capital_valley",
+        "ebonfire": "mt_ebonfire",
+        "carmine": "the_carmine",
+        "heartwood": "north_heartwood",
+        "maels_desolation": "south_heartwood",
+        "dawn_island": "island_of_dawn",
+        "dusk_island": "island_of_dusk",
+        "yavhlix": "mt_yavhlix"
+      },
+      "anchorOverrides": {
+        "av_sal": [
+          -256,
+          119,
+          1647
+        ]
+      },
+      "fallbackPlayerRegion": true,
+      "skipIfRegionUnlocked": true,
+      "unlockRegion": true,
+      "playCinematic": true,
+      "actionbarMessage": "✦ 终端塔已激活：「{region}」区域开放！",
+      "chatMessage": "✦ 已激活终端塔并开放区域「{region}」，再次按下按钮即可传送至终端枢纽。"
+    }
+  ]
+}

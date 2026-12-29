@@ -1,24 +1,27 @@
 {
   "schemaVersion": 1,
-  "id": "diorama_explore_radius",
+  "id": "wayfarer_atlas",
   "version": "${version}",
-  "name": "Diorama Explore Radius & Region Reveal",
-  "description": "Tiered LOD caching with optional GPU texture compression, hardware safety guard, region-based full reveal with silent pre-baking, multiplayer sync, dwell heatmap, and Genshin-style unlock cinematics for Diorama.",
+  "name": "Wayfarer Atlas",
+  "description": "Data-driven RPG exploration, region reveal, map legend layer manager, spoiler-safe chronicle codex, star-map advancements, and cinematic unlock engine with pluggable map backends.",
   "authors": [
-    "Custom Addon"
+    "ybecho"
   ],
   "license": "MIT",
   "environment": "*",
   "entrypoints": {
     "main": [
-      "dev.diorama.exploreradius.DioramaExploreCommonMod"
+      "dev.wayfareratlas.WayfarerAtlasCommonMod"
     ],
     "client": [
-      "dev.diorama.exploreradius.DioramaExploreRadiusMod"
+      "dev.wayfareratlas.WayfarerAtlasClientMod"
+    ],
+    "modmenu": [
+      "dev.wayfareratlas.codex.client.ModMenuCompat"
     ]
   },
   "mixins": [
-    "diorama_explore_radius.mixins.json"
+    "wayfarer_atlas.mixins.json"
   ],
   "depends": {
     "fabricloader": ">=0.15.0",
@@ -26,7 +29,8 @@
     "java": ">=17",
     "fabric-api": "*"
   },
-  "recommends": {
-    "diorama": ">=0.16.0"
+  "suggests": {
+    "diorama": ">=0.16.0",
+    "modmenu": "*"
   }
 }

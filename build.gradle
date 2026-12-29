@@ -19,6 +19,10 @@ repositories {
             includeGroup 'maven.modrinth'
         }
     }
+    maven {
+        name = 'TerraformersMC'
+        url = 'https://maven.terraformersmc.com/releases/'
+    }
 }
 
 dependencies {
@@ -27,8 +31,9 @@ dependencies {
     modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
     modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
 
-    // Compile against Diorama 1.20.1 Fabric from Modrinth Maven (do not bundle)
+    // Optional soft backends & integrations (compileOnly; never hard-required at runtime)
     modCompileOnly "maven.modrinth:diorama-map:${project.diorama_version}"
+    modCompileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
 }
 
 processResources {

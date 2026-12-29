@@ -9,4 +9,4 @@ pluginManagement {
     }
 }
 
-rootProject.name = 'diorama-explore-radius'
+rootProject.name = 'wayfarer-atlas'

@@ -1,0 +1,28 @@
+{
+  "dimension": "minecraft:overworld",
+  "folderId": "custom_landmarks",
+  "folderName": "自定义地标",
+  "folderColor": "#72DDF7",
+  "layers": [
+    {
+      "id": "pack_shrines",
+      "name": "神殿圣所",
+      "iconKey": "shrine",
+      "defaultVisible": true,
+      "zOrder": 76,
+      "pins": [
+        {
+          "id": "shrine_central_example",
+          "label": "示例神殿（可在 pins/*.json 增改）",
+          "x": 0,
+          "y": 100,
+          "z": 0,
+          "iconKey": "shrine",
+          "color": "#7BE8FF",
+          "unlocked": true,
+          "unlockExpr": "true"
+        }
+      ]
+    }
+  ]
+}
