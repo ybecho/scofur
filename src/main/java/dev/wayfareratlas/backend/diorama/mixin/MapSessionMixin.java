@@ -89,13 +89,13 @@ public abstract class MapSessionMixin {
 
     @Unique
     private boolean der$isAlreadyExplored(int chunkX, int chunkZ) {
-        if (this.map.worldChunk(chunkX, chunkZ) != null || this.der$store().isExplored(chunkX, chunkZ)) {
+        if (this.der$store().isExplored(chunkX, chunkZ)) {
             return true;
         }
         if (WayfarerClientConfig.get().regionSystemEnabled && this.level != null) {
             String dim = this.level.dimension().location().toString();
             RegionGridIndex idx = RegionRegistry.indexFor(dim);
-            if (!idx.isEmpty()) {
+            if (!idx.isEmpty() && idx.isChunkWithinWorldBounds(chunkX, chunkZ)) {
                 for (RegionGridIndex.CompiledRegion cr : idx.regionsAtChunk(chunkX, chunkZ)) {
                     if (this.der$store().isRegionUnlocked(cr.definition().id)) {
                         return true;

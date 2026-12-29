@@ -147,6 +147,30 @@ public final class DioramaMapBackend implements MapBackend {
     }
 
     @Override
+    public String autoTuneHardware() {
+        HardwareProfiler.probe();
+        HardwareProfiler.RecommendedSettings rec = HardwareProfiler.applyRecommended(WayfarerClientConfig.get());
+        this.applyCacheSettingsNow();
+        return rec.reason();
+    }
+
+    @Override
+    public String vramEstimateSummary() {
+        WayfarerClientConfig cfg = WayfarerClientConfig.get();
+        HardwareProfiler.UsageEstimate est = HardwareProfiler.estimate(cfg);
+        return String.format("12K 预估显存: %.0f MB [%s] · DXT5: %s",
+            est.totalVramMb(), est.risk(),
+            CompressedTileTextures.isSupported() ? "支持" : "标准RGBA8");
+    }
+
+    @Override
+    public String prebakeProgressSummary() {
+        SilentPrebakeManager pre = SilentPrebakeManager.active();
+        if (pre == null) return "未运行（仅单人存档启用）";
+        return pre.bakedCount() + " / " + pre.totalPlannedCount() + " 瓦片";
+    }
+
+    @Override
     public void registerNativeLegendLayers(MapLayerConfig cfg) {
         cfg.registerExtensionFolder(FOLDER_DIORAMA_MARKERS, "地图后端标记点", 0xF5B942);
         cfg.registerExtensionFolder(FOLDER_DIORAMA_OVERLAYS, "地图后端地形叠加层", 0x6BE08A);

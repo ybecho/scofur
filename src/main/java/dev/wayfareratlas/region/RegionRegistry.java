@@ -41,25 +41,27 @@ public final class RegionRegistry {
     private RegionRegistry() {}
 
     public static Path globalRegionsDir() {
-        return FabricLoader.getInstance().getConfigDir().resolve("wayfarer-atlas").resolve("regions");
+        return FabricLoader.getInstance().getConfigDir().resolve("wayfarer_atlas").resolve("regions");
     }
 
     public static void reload(Path worldSaveDir) {
         lastWorldSaveDir = worldSaveDir;
         Map<String, Map<String, RegionDefinition>> perDimDefs = new HashMap<>();
         Map<String, List<RegionGridIndex.MaskGrid>> perDimMasks = new HashMap<>();
+        Map<String, RegionGridIndex.WorldBounds> perDimBounds = new HashMap<>();
+        Map<String, Double> perDimFeather = new HashMap<>();
 
         Path globalDir = globalRegionsDir();
         try {
             Files.createDirectories(globalDir);
         } catch (IOException ignored) {
         }
-        loadFolder(globalDir, perDimDefs, perDimMasks);
+        loadFolder(globalDir, perDimDefs, perDimMasks, perDimBounds, perDimFeather);
 
         if (worldSaveDir != null) {
             Path worldRegions = worldSaveDir.resolve("wayfarer_atlas").resolve("regions");
             if (Files.isDirectory(worldRegions)) {
-                loadFolder(worldRegions, perDimDefs, perDimMasks);
+                loadFolder(worldRegions, perDimDefs, perDimMasks, perDimBounds, perDimFeather);
             }
         }
 
@@ -69,7 +71,9 @@ public final class RegionRegistry {
             String dim = entry.getKey();
             List<RegionDefinition> list = new ArrayList<>(entry.getValue().values());
             List<RegionGridIndex.MaskGrid> masks = perDimMasks.getOrDefault(dim, List.of());
-            RegionGridIndex idx = RegionGridIndex.compile(dim, list, masks);
+            RegionGridIndex.WorldBounds bounds = perDimBounds.get(dim);
+            double feather = perDimFeather.getOrDefault(dim, 32.0);
+            RegionGridIndex idx = RegionGridIndex.compile(dim, list, masks, bounds, feather);
             compiled.put(dim, idx);
             totalRegions += list.size();
         }
@@ -103,7 +107,9 @@ public final class RegionRegistry {
     private static void loadFolder(
         Path dir,
         Map<String, Map<String, RegionDefinition>> perDimDefs,
-        Map<String, List<RegionGridIndex.MaskGrid>> perDimMasks
+        Map<String, List<RegionGridIndex.MaskGrid>> perDimMasks,
+        Map<String, RegionGridIndex.WorldBounds> perDimBounds,
+        Map<String, Double> perDimFeather
     ) {
         if (!Files.isDirectory(dir)) {
             return;
@@ -119,14 +125,16 @@ public final class RegionRegistry {
         }
 
         for (Path file : files) {
-            parseFile(file, perDimDefs, perDimMasks);
+            parseFile(file, perDimDefs, perDimMasks, perDimBounds, perDimFeather);
         }
     }
 
     private static void parseFile(
         Path file,
         Map<String, Map<String, RegionDefinition>> perDimDefs,
-        Map<String, List<RegionGridIndex.MaskGrid>> perDimMasks
+        Map<String, List<RegionGridIndex.MaskGrid>> perDimMasks,
+        Map<String, RegionGridIndex.WorldBounds> perDimBounds,
+        Map<String, Double> perDimFeather
     ) {
         try {
             String raw = Files.readString(file);
@@ -137,6 +145,23 @@ public final class RegionRegistry {
                 return;
             }
             String dimension = root.has("dimension") ? root.get("dimension").getAsString() : "minecraft:overworld";
+
+            if (root.has("worldBounds") && root.get("worldBounds").isJsonObject()) {
+                JsonObject wb = root.getAsJsonObject("worldBounds");
+                if (wb.has("minX") && wb.has("minZ") && wb.has("maxX") && wb.has("maxZ")) {
+                    int x0 = wb.get("minX").getAsInt();
+                    int z0 = wb.get("minZ").getAsInt();
+                    int x1 = wb.get("maxX").getAsInt();
+                    int z1 = wb.get("maxZ").getAsInt();
+                    perDimBounds.put(dimension, new RegionGridIndex.WorldBounds(
+                        Math.min(x0, x1), Math.min(z0, z1), Math.max(x0, x1), Math.max(z0, z1)
+                    ));
+                }
+            }
+            if (root.has("renderOutwardFeatherBlocks") && root.get("renderOutwardFeatherBlocks").isJsonPrimitive()) {
+                double f = root.get("renderOutwardFeatherBlocks").getAsDouble();
+                perDimFeather.put(dimension, Math.max(0.0, Math.min(128.0, f)));
+            }
 
             if (root.has("grid") && root.get("grid").isJsonObject()) {
                 JsonObject grid = root.getAsJsonObject("grid");

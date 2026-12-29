@@ -12,11 +12,13 @@ import dev.diorama.render.gpu.MapCanvas;
 import dev.diorama.render.gpu.MapTexture;
 import dev.diorama.render.gpu.Sampling;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.util.Mth;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Draws the 3D terrain-hugging chunk dwell-time heatmap overlay on top of visible Diorama tiles
@@ -26,6 +28,28 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class MapViewportMixin {
     @Shadow(remap = false)
     private float opacity;
+
+    @Inject(method = "lodFor(Ldev/diorama/render/MapLevel;Ldev/diorama/render/MapViewport$View;)I", at = @At("HEAD"), cancellable = true, remap = false)
+    private static void der$devForceSingleLod(MapLevel level, MapViewport.View view, CallbackInfoReturnable<Integer> cir) {
+        int forced = WayfarerClientConfig.get().devForcedLod;
+        if (forced >= 0 && view.layer() == TileKey.SURFACE) {
+            cir.setReturnValue(Mth.clamp(forced, 0, TileKey.MAX_LOD));
+        }
+    }
+
+    @Inject(method = "drawFog", at = @At("HEAD"), cancellable = true, require = 0)
+    private void der$devDisableFogOverlay(
+        GuiGraphics graphics,
+        MapLevel level,
+        MapViewport.View view,
+        MapViewport.View frame,
+        float night,
+        CallbackInfo ci
+    ) {
+        if (WayfarerClientConfig.get().devDisableFog) {
+            ci.cancel();
+        }
+    }
 
     @Inject(method = "drawTiles", at = @At("TAIL"))
     private void der$drawHeatmapOverlay(

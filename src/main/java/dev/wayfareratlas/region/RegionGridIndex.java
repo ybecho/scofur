@@ -49,6 +49,20 @@ public final class RegionGridIndex {
         }
     }
 
+    /** Optional world-level bounding box constraining region control, outward feathering, and pre-baking. */
+    public record WorldBounds(int minX, int minZ, int maxX, int maxZ) {
+        public boolean containsBlock(double bx, double bz) {
+            return bx >= this.minX && bx <= this.maxX && bz >= this.minZ && bz <= this.maxZ;
+        }
+
+        public boolean containsChunk(int cx, int cz) {
+            int bx0 = cx << 4;
+            int bz0 = cz << 4;
+            return (bx0 + 15) >= this.minX && bx0 <= this.maxX
+                && (bz0 + 15) >= this.minZ && bz0 <= this.maxZ;
+        }
+    }
+
     /** Optional PNG color mask grid imported alongside JSON region definitions. */
     public record MaskGrid(
         BufferedImage image,
@@ -91,29 +105,46 @@ public final class RegionGridIndex {
     private final List<CompiledRegion> regions;
     private final Map<String, CompiledRegion> byId;
     private final Long2ObjectOpenHashMap<Bucket> buckets;
+    private final WorldBounds worldBounds;
+    private final double outwardFeatherBlocks;
 
     private RegionGridIndex(
         String dimension,
         int wordCount,
         List<CompiledRegion> regions,
         Map<String, CompiledRegion> byId,
-        Long2ObjectOpenHashMap<Bucket> buckets
+        Long2ObjectOpenHashMap<Bucket> buckets,
+        WorldBounds worldBounds,
+        double outwardFeatherBlocks
     ) {
         this.dimension = dimension;
         this.wordCount = wordCount;
         this.regions = Collections.unmodifiableList(regions);
         this.byId = Collections.unmodifiableMap(byId);
         this.buckets = buckets;
+        this.worldBounds = worldBounds;
+        this.outwardFeatherBlocks = outwardFeatherBlocks;
     }
 
     public static RegionGridIndex empty(String dimension) {
-        return new RegionGridIndex(dimension, 1, List.of(), Map.of(), new Long2ObjectOpenHashMap<>());
+        return new RegionGridIndex(dimension, 1, List.of(), Map.of(), new Long2ObjectOpenHashMap<>(), null, 32.0);
     }
 
     /** Compiles a list of static region definitions (and optional PNG mask grids) into an O(1) chunk grid. */
     public static RegionGridIndex compile(String dimension, List<RegionDefinition> defs, List<MaskGrid> masks) {
+        return compile(dimension, defs, masks, null, 32.0);
+    }
+
+    /** Compiles static regions with optional world boundary hard-clip and outward feather distance. */
+    public static RegionGridIndex compile(
+        String dimension,
+        List<RegionDefinition> defs,
+        List<MaskGrid> masks,
+        WorldBounds worldBounds,
+        double outwardFeatherBlocks
+    ) {
         if (defs == null || defs.isEmpty()) {
-            return empty(dimension);
+            return new RegionGridIndex(dimension, 1, List.of(), Map.of(), new Long2ObjectOpenHashMap<>(), worldBounds, Math.max(0.0, outwardFeatherBlocks));
         }
 
         int regionCount = defs.size();
@@ -185,6 +216,15 @@ public final class RegionGridIndex {
             for (RegionDefinition.ShapeSpec shape : def.shapes) {
                 applyShapeToChunkSet(shape, set);
             }
+            if (worldBounds != null && !set.isEmpty()) {
+                var rit = set.iterator();
+                while (rit.hasNext()) {
+                    long ck = rit.nextLong();
+                    if (!worldBounds.containsChunk((int) (ck >> 32), (int) ck)) {
+                        rit.remove();
+                    }
+                }
+            }
         }
 
         // Phase 3: Populate 32x32 Region buckets and compute bounds / centroids
@@ -235,7 +275,7 @@ public final class RegionGridIndex {
             byId.put(def.id, cr);
         }
 
-        return new RegionGridIndex(dimension, wordCount, compiled, byId, buckets);
+        return new RegionGridIndex(dimension, wordCount, compiled, byId, buckets, worldBounds, Math.max(0.0, outwardFeatherBlocks));
     }
 
     private static void applyShapeToChunkSet(RegionDefinition.ShapeSpec shape, LongOpenHashSet set) {
@@ -314,6 +354,22 @@ public final class RegionGridIndex {
 
     public String dimension() {
         return this.dimension;
+    }
+
+    public WorldBounds worldBounds() {
+        return this.worldBounds;
+    }
+
+    public double outwardFeatherBlocks() {
+        return this.outwardFeatherBlocks;
+    }
+
+    public boolean isWithinWorldBounds(double bx, double bz) {
+        return this.worldBounds == null || this.worldBounds.containsBlock(bx, bz);
+    }
+
+    public boolean isChunkWithinWorldBounds(int cx, int cz) {
+        return this.worldBounds == null || this.worldBounds.containsChunk(cx, cz);
     }
 
     public List<CompiledRegion> regions() {
@@ -397,11 +453,14 @@ public final class RegionGridIndex {
      * satisfies {@code s(t) + s(1 - t) == 1}, adjacent unlocked regions blend to exact opacity 1.0
      * with zero seam while locked boundaries fade smoothly without 16-block staircase teeth.
      */
-    public double sampleFeatherWeight(CompiledRegion region, double bx, double bz, double featherHalfBlocks) {
+    public double sampleFeatherWeight(CompiledRegion region, double bx, double bz, double outwardFeatherBlocks) {
         if (region == null) {
             return 0.0;
         }
-        double padBlocks = Math.max(0.0, featherHalfBlocks) + 16.0;
+        if (this.worldBounds != null && !this.worldBounds.containsBlock(bx, bz)) {
+            return 0.0;
+        }
+        double padBlocks = Math.max(0.0, outwardFeatherBlocks) + 16.0;
         if (bx < region.minBlockX() - padBlocks
             || bx > region.maxBlockX() + padBlocks
             || bz < region.minBlockZ() - padBlocks
@@ -411,7 +470,7 @@ public final class RegionGridIndex {
 
         int cx = ((int) Math.floor(bx)) >> 4;
         int cz = ((int) Math.floor(bz)) >> 4;
-        int padChunks = Math.max(1, (int) Math.ceil(featherHalfBlocks / 16.0) + 1);
+        int padChunks = Math.max(1, (int) Math.ceil(outwardFeatherBlocks / 16.0) + 1);
         boolean anyIn = false;
         boolean anyOut = false;
         for (int dx = -padChunks; dx <= padChunks; dx++) {
@@ -458,16 +517,14 @@ public final class RegionGridIndex {
         if (signedDist == Double.NEGATIVE_INFINITY) {
             return this.containsChunk(region, cx, cz) ? 1.0 : 0.0;
         }
-        if (featherHalfBlocks <= 0.5) {
-            return signedDist >= 0.0 ? 1.0 : 0.0;
-        }
-        if (signedDist >= featherHalfBlocks) {
+        // 100% opaque inside the logical region polygon; smooth outward fade over [0, outwardFeatherBlocks]
+        if (signedDist >= 0.0) {
             return 1.0;
         }
-        if (signedDist <= -featherHalfBlocks) {
+        if (outwardFeatherBlocks <= 0.5 || signedDist <= -outwardFeatherBlocks) {
             return 0.0;
         }
-        double t = (signedDist + featherHalfBlocks) / (2.0 * featherHalfBlocks);
+        double t = 1.0 + (signedDist / outwardFeatherBlocks); // 1.0 at border -> 0.0 at outwardFeatherBlocks outside
         return t * t * (3.0 - 2.0 * t);
     }
 
@@ -506,21 +563,24 @@ public final class RegionGridIndex {
         List<CompiledRegion> unlockedRegions,
         double bx,
         double bz,
-        double featherHalfBlocks
+        double outwardFeatherBlocks
     ) {
         if (unlockedRegions == null || unlockedRegions.isEmpty()) {
             return 0.0;
         }
-        double sum = 0.0;
+        if (this.worldBounds != null && !this.worldBounds.containsBlock(bx, bz)) {
+            return 0.0;
+        }
+        double best = 0.0;
         for (int i = 0, n = unlockedRegions.size(); i < n; i++) {
-            double w = this.sampleFeatherWeight(unlockedRegions.get(i), bx, bz, featherHalfBlocks);
-            if (w > 0.0) {
-                sum += w;
-                if (sum >= 1.0) {
+            double w = this.sampleFeatherWeight(unlockedRegions.get(i), bx, bz, outwardFeatherBlocks);
+            if (w > best) {
+                best = w;
+                if (best >= 1.0) {
                     return 1.0;
                 }
             }
         }
-        return sum;
+        return best;
     }
 }

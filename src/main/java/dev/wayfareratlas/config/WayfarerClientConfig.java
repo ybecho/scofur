@@ -68,6 +68,14 @@ public final class WayfarerClientConfig {
     public boolean unlockCinematicEnabled = true;
     public boolean interceptFirstFunctionWarp = true;
     public boolean smoothRegionBorderMask = true;
+    public boolean showRegionBorderLines = false;
+    public boolean showRegionNameWatermarks = true;
+
+    // --- Developer & LOD Testing Tools ---
+    /** When true, disables map fog & exploration visibility gating for inspection (non-destructive). */
+    public boolean devDisableFog = false;
+    /** -1 = automatic LOD; 0..11 = lock rendering exclusively to that single LOD level. */
+    public int devForcedLod = -1;
 
     // --- Chronicle Codex UI & Spoiler Controls ---
     /** NONE | HINT | GUIDE */
@@ -121,6 +129,8 @@ public final class WayfarerClientConfig {
         this.pinnedMinLod = Math.max(MIN_PINNED_LOD, Math.min(MAX_PINNED_LOD, this.pinnedMinLod));
         this.maxStreamingTiles = Math.max(MIN_STREAMING_TILES, Math.min(MAX_STREAMING_TILES, this.maxStreamingTiles));
         this.heatmapResolution = this.heatmapResolution >= 256 ? 256 : 128;
+        if (this.devForcedLod < -1) this.devForcedLod = -1;
+        else if (this.devForcedLod > 11) this.devForcedLod = 11;
         if (this.uncompletedSpoilerMode == null) this.uncompletedSpoilerMode = "NONE";
         if (this.coordinateDisplayMode == null) this.coordinateDisplayMode = "HIDDEN";
         if (this.codexBookNames == null || this.codexBookNames.isEmpty()) {

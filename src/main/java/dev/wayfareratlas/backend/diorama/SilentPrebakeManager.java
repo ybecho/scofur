@@ -1,5 +1,6 @@
 package dev.wayfareratlas.backend.diorama;
 
+import dev.wayfareratlas.api.ExploreEvents;
 import dev.wayfareratlas.region.ExploredChunkStore;
 import dev.wayfareratlas.region.RegionGridIndex;
 import dev.wayfareratlas.region.RegionRegistry;
@@ -149,6 +150,23 @@ public final class SilentPrebakeManager {
         this.bgWorker = new Thread(this::runBackgroundLoop, "diorama-silent-prebake");
         this.bgWorker.setDaemon(true);
         this.bgWorker.setPriority(Thread.MIN_PRIORITY);
+    }
+
+    static {
+        ExploreEvents.onRegionsReloaded(() -> {
+            SilentPrebakeManager cur = active;
+            if (cur != null) {
+                cur.replan();
+            }
+        });
+    }
+
+    /** Re-queues any newly loaded regions into the background pre-baker without losing prior progress. */
+    public void replan() {
+        if (this.stopLatch.getCount() == 0) {
+            return;
+        }
+        this.catchUpPool.execute(this::planRegionTiles);
     }
 
     public static SilentPrebakeManager active() {
@@ -353,6 +371,7 @@ public final class SilentPrebakeManager {
         if (!changed) {
             return;
         }
+        this.pendingOverviewRefresh.add(key);
         TileKey parent = key;
         for (int lod = 1; lod <= TileKey.MAX_LOD; lod++) {
             parent = parent.parent();
@@ -557,7 +576,7 @@ public final class SilentPrebakeManager {
         } catch (BlockLooks.StatesRenumbered e) {
             return null;
         } catch (Throwable t) {
-            LOGGER.debug("Pre-bake skipped tile {}: {}", key, t.getMessage());
+            LOGGER.warn("[Wayfarer Atlas] Pre-bake failed for tile {}: {}", key, t.toString());
             return null;
         }
     }

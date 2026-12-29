@@ -297,6 +297,74 @@ public final class ExploredChunkStore {
         this.saveIfDirty();
     }
 
+    /**
+     * Non-destructive soft-reset: marks every chunk and region as unexplored WITHOUT deleting
+     * any Diorama {@code .omt} or {@code prebaked/} map files on disk.
+     */
+    public void resetAllExploredAndRegions() {
+        synchronized (this.lock) {
+            this.regions.clear();
+            this.unlockedRegions.clear();
+            this.maxDwellSeconds = 0;
+            this.lastScaledMaxDwell = 0;
+            this.secondsSinceBump = 0;
+            this.dirty = true;
+        }
+        this.heatVersion.incrementAndGet();
+        this.saveIfDirty();
+    }
+
+    /** Returns true if neither any explored chunk nor any unlocked region is recorded yet. */
+    public boolean isCompletelyUnexplored() {
+        synchronized (this.lock) {
+            return this.regions.isEmpty() && this.unlockedRegions.isEmpty();
+        }
+    }
+
+    /**
+     * Fast bucket-level query testing whether at least one explored chunk exists in chunk box
+     * {@code [minCx..maxCx, minCz..maxCz]}. Used to keep unexplored disk tiles hidden under fog
+     * without deleting any saved map files.
+     */
+    public boolean hasAnyExploredInChunkBox(int minCx, int minCz, int maxCx, int maxCz) {
+        synchronized (this.lock) {
+            if (this.regions.isEmpty()) {
+                return false;
+            }
+            int rx0 = minCx >> 5;
+            int rx1 = maxCx >> 5;
+            int rz0 = minCz >> 5;
+            int rz1 = maxCz >> 5;
+            for (int rx = rx0; rx <= rx1; rx++) {
+                for (int rz = rz0; rz <= rz1; rz++) {
+                    RegionBucket bucket = this.regions.get(key(rx, rz));
+                    if (bucket == null) {
+                        continue;
+                    }
+                    int bx0 = Math.max(0, minCx - (rx << 5));
+                    int bx1 = Math.min(31, maxCx - (rx << 5));
+                    int bz0 = Math.max(0, minCz - (rz << 5));
+                    int bz1 = Math.min(31, maxCz - (rz << 5));
+                    if (bx0 == 0 && bx1 == 31 && bz0 == 0 && bz1 == 31) {
+                        for (long w : bucket.explored) {
+                            if (w != 0L) return true;
+                        }
+                    } else {
+                        for (int lz = bz0; lz <= bz1; lz++) {
+                            int rowBase = lz << 5;
+                            for (int lx = bx0; lx <= bx1; lx++) {
+                                if (bucket.isExplored(rowBase | lx)) {
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+    }
+
     private void load() {
         if (this.file == null || !Files.exists(this.file)) {
             return;

@@ -214,6 +214,22 @@ public final class ServerRegionManager {
         ServerPlayNetworking.send(player, WayfarerPackets.REGION_SYNC, buf);
     }
 
+    /** Clears unlocked regions for the player's share group in the given dimension (non-destructive). */
+    public void resetUnlockedForPlayer(ServerPlayer player, String dimension) {
+        if (player == null) return;
+        String group = this.groupKeyFor(player);
+        Map<String, Set<String>> dims = this.unlockedByGroup.get(group);
+        if (dims != null) {
+            if (dimension == null || dimension.isBlank()) {
+                dims.clear();
+            } else {
+                dims.remove(dimension);
+            }
+            this.dirty = true;
+            this.saveIfDirty();
+        }
+    }
+
     public void handleTileRequest(ServerPlayer player, String dimension, String regionId) {
         WayfarerServerConfig cfg = WayfarerServerConfig.get();
         int minLod = cfg.serverSyncMinLod;

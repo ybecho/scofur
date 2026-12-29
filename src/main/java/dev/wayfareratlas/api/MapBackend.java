@@ -61,6 +61,21 @@ public interface MapBackend {
     /** Clears backend-owned heatmap GPU resources. */
     default void clearHeatmap() {}
 
+    /** Runs hardware auto-detection & applies recommended LOD/compression settings if supported. */
+    default String autoTuneHardware() {
+        return "Backend does not provide hardware auto-tuning.";
+    }
+
+    /** Short memory/VRAM usage estimate string for settings UI. */
+    default String vramEstimateSummary() {
+        return "";
+    }
+
+    /** Pre-bake progress summary string (e.g. "128 / 420 tiles") if supported. */
+    default String prebakeProgressSummary() {
+        return "off";
+    }
+
     /** Registers backend-native legend folders &amp; layers into {@link MapLayerConfig}. */
     default void registerNativeLegendLayers(MapLayerConfig cfg) {}
 

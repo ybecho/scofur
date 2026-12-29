@@ -1,5 +1,6 @@
 package dev.wayfareratlas.backend.diorama.mixin;
 
+import dev.diorama.Facing;
 import dev.diorama.MapSession;
 import dev.diorama.Projection;
 import dev.diorama.bake.TileKey;
@@ -7,6 +8,7 @@ import dev.diorama.data.TileStore;
 import dev.wayfareratlas.config.WayfarerClientConfig;
 import dev.wayfareratlas.backend.diorama.HardwareProfiler;
 import dev.wayfareratlas.backend.diorama.MapLevelBridge;
+import dev.wayfareratlas.region.ExploredChunkStore;
 import dev.diorama.render.MapLevel;
 import dev.diorama.render.MapTile;
 import java.util.ArrayDeque;
@@ -26,6 +28,7 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Tiered LOD caching & eviction for 12000x12000+ worlds under tight memory budgets:
@@ -66,6 +69,14 @@ public abstract class MapLevelMixin implements MapLevelBridge {
     @Shadow(remap = false)
     @Final
     private Set<TileKey> emptyTiles;
+
+    @Shadow(remap = false)
+    @Final
+    private int minY;
+
+    @Shadow(remap = false)
+    @Final
+    private int maxY;
 
     @Shadow(remap = false)
     private void loadSaved(TileKey key, TileStore store) {
@@ -154,36 +165,45 @@ public abstract class MapLevelMixin implements MapLevelBridge {
             return;
         }
 
-        int pinMinLod = cfg.pinnedMinLod;
+        int pinMinLod = cfg.devForcedLod >= 0 ? cfg.devForcedLod : cfg.pinnedMinLod;
         if (s != this.der$prewarmedStore || pinMinLod != this.der$prewarmedMinLod) {
             this.der$prewarmedStore = s;
             this.der$prewarmedMinLod = pinMinLod;
             this.der$prewarmQueue.clear();
 
-            // Phase 1: Prewarm ALL saved surface tiles at LOD >= pinnedMinLod (coarsest -> finest).
-            // For 12000x12000: LOD 4..11 is only ~48 tiles (~67 MB raw / ~17 MB DXT5);
-            // LOD 3..11 is ~168 tiles (~235 MB raw / ~59 MB DXT5).
-            for (int lod = TileKey.MAX_LOD; lod >= pinMinLod; lod--) {
-                Set<TileKey> saved = s.saved(lod);
-                if (saved == null || saved.isEmpty()) {
-                    continue;
-                }
-                for (TileKey key : saved) {
-                    if (!key.isCave()) {
-                        this.der$prewarmQueue.addLast(key);
+            if (cfg.devForcedLod >= 0) {
+                Set<TileKey> saved = s.saved(cfg.devForcedLod);
+                if (saved != null && !saved.isEmpty()) {
+                    for (TileKey key : saved) {
+                        if (!key.isCave()) {
+                            this.der$prewarmQueue.addLast(key);
+                        }
                     }
                 }
-            }
+            } else {
+                // Phase 1: Prewarm ALL saved surface tiles at LOD >= pinnedMinLod (coarsest -> finest).
+                for (int lod = TileKey.MAX_LOD; lod >= pinMinLod; lod--) {
+                    Set<TileKey> saved = s.saved(lod);
+                    if (saved == null || saved.isEmpty()) {
+                        continue;
+                    }
+                    for (TileKey key : saved) {
+                        if (!key.isCave()) {
+                            this.der$prewarmQueue.addLast(key);
+                        }
+                    }
+                }
 
-            // Phase 2: Warm only a tiny 3x3 LOD 0 ring immediately around the player so local view is crisp at spawn.
-            Entity viewer = MapSession.viewer();
-            if (viewer != null) {
-                int centerTu = (int) Math.floor(Projection.u(viewer.getX(), viewer.getZ()) / Projection.TILE_UNITS);
-                int centerTv = (int) Math.floor(Projection.v(viewer.getX(), viewer.getY(), viewer.getZ()) / Projection.TILE_UNITS);
-                for (int du = -1; du <= 1; du++) {
-                    for (int dv = -1; dv <= 1; dv++) {
-                        TileKey near = new TileKey(TileKey.SURFACE, centerTu + du, centerTv + dv, 0);
-                        this.der$prewarmQueue.addLast(near);
+                // Phase 2: Warm only a tiny 3x3 LOD 0 ring immediately around the player so local view is crisp at spawn.
+                Entity viewer = MapSession.viewer();
+                if (viewer != null) {
+                    int centerTu = (int) Math.floor(Projection.u(viewer.getX(), viewer.getZ()) / Projection.TILE_UNITS);
+                    int centerTv = (int) Math.floor(Projection.v(viewer.getX(), viewer.getY(), viewer.getZ()) / Projection.TILE_UNITS);
+                    for (int du = -1; du <= 1; du++) {
+                        for (int dv = -1; dv <= 1; dv++) {
+                            TileKey near = new TileKey(TileKey.SURFACE, centerTu + du, centerTv + dv, 0);
+                            this.der$prewarmQueue.addLast(near);
+                        }
                     }
                 }
             }
@@ -200,6 +220,70 @@ public abstract class MapLevelMixin implements MapLevelBridge {
             }
             this.loadSaved(key, s);
             perTick--;
+        }
+    }
+
+    @Unique
+    private boolean der$isTileAllowedByExploration(TileKey key) {
+        WayfarerClientConfig cfg = WayfarerClientConfig.get();
+        if (!cfg.enabled || cfg.devDisableFog || key.isCave()) {
+            return true;
+        }
+        ExploredChunkStore explored = ExploredChunkStore.active();
+        if (explored == null) {
+            return true;
+        }
+        if (explored.isCompletelyUnexplored()) {
+            return false;
+        }
+        double units = (double) Projection.TILE_UNITS * (1 << key.lod());
+        double u0 = key.tileU() * units;
+        double u1 = u0 + units;
+        double v0 = key.tileV() * units;
+        double v1 = v0 + units;
+        double tz0 = Projection.zAt(v0, this.minY);
+        double tz1 = Projection.zAt(v1, this.maxY);
+        double minTz = Math.min(tz0, tz1);
+        double maxTz = Math.max(tz0, tz1);
+        Facing facing = Projection.facing();
+        int minBx = Integer.MAX_VALUE;
+        int maxBx = Integer.MIN_VALUE;
+        int minBz = Integer.MAX_VALUE;
+        int maxBz = Integer.MIN_VALUE;
+        int[] xs = {(int) Math.floor(u0), (int) Math.ceil(u1)};
+        int[] zs = {(int) Math.floor(minTz), (int) Math.ceil(maxTz)};
+        for (int tx : xs) {
+            for (int tz : zs) {
+                int wx = facing.worldBlockX(tx, tz);
+                int wz = facing.worldBlockZ(tx, tz);
+                if (wx < minBx) minBx = wx;
+                if (wx > maxBx) maxBx = wx;
+                if (wz < minBz) minBz = wz;
+                if (wz > maxBz) maxBz = wz;
+            }
+        }
+        // Pad by 3 chunks (48 blocks) so 32-block outward feathered borders always remain visible
+        return explored.hasAnyExploredInChunkBox((minBx >> 4) - 3, (minBz >> 4) - 3, (maxBx >> 4) + 3, (maxBz >> 4) + 3);
+    }
+
+    @Inject(method = "standIn(Ldev/diorama/bake/TileKey;)Ldev/diorama/render/MapTile;", at = @At("HEAD"), cancellable = true, remap = false)
+    private void der$blockOtherLodStandIn(TileKey key, CallbackInfoReturnable<MapTile> cir) {
+        int forcedLod = WayfarerClientConfig.get().devForcedLod;
+        if (forcedLod >= 0 && !key.isCave() && key.lod() != forcedLod) {
+            cir.setReturnValue(null);
+        }
+    }
+
+    @Inject(method = "loadSaved(Ldev/diorama/bake/TileKey;Ldev/diorama/data/TileStore;)V", at = @At("HEAD"), cancellable = true, remap = false)
+    private void der$filterSavedTileLoad(TileKey key, TileStore store, CallbackInfo ci) {
+        int forcedLod = WayfarerClientConfig.get().devForcedLod;
+        if (forcedLod >= 0 && !key.isCave() && key.lod() != forcedLod) {
+            ci.cancel();
+            return;
+        }
+        if (!this.der$isTileAllowedByExploration(key)) {
+            this.emptyTiles.add(key);
+            ci.cancel();
         }
     }
 

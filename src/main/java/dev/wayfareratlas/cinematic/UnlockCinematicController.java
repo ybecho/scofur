@@ -122,19 +122,31 @@ public final class UnlockCinematicController {
         worldAnchor = new Vec3(chosenAnchor.getX() + 0.5, chosenAnchor.getY(), chosenAnchor.getZ() + 0.5);
 
         Camera cam = mc.gameRenderer.getMainCamera();
-        startCamPos = cam.getPosition();
+        Vec3 rawCam = cam.getPosition();
         startYaw = player.getYRot();
         startPitch = player.getXRot();
 
-        // Compute initial azimuth from tower -> camera so orbital crane sweeps smoothly without snapping
-        double dx = startCamPos.x - worldAnchor.x;
-        double dz = startCamPos.z - worldAnchor.z;
-        if (dx * dx + dz * dz < 1.0) {
+        // Compute initial azimuth from tower -> player so orbital crane sweeps smoothly without snapping
+        double dx = rawCam.x - worldAnchor.x;
+        double dz = rawCam.z - worldAnchor.z;
+        if (dx * dx + dz * dz < 1.5) {
             double rad = Math.toRadians(startYaw);
             orbitBaseAngle = Math.atan2(-Math.cos(rad), Math.sin(rad));
         } else {
             orbitBaseAngle = Math.atan2(dz, dx);
         }
+
+        // Start cleanly behind & slightly above the player (outside player's hitbox so head/body never clips camera!)
+        double backRad = Math.toRadians(startYaw);
+        double backX = Math.sin(backRad);
+        double backZ = -Math.cos(backRad);
+        double sideX = Math.cos(backRad);
+        double sideZ = Math.sin(backRad);
+        startCamPos = new Vec3(
+            rawCam.x + backX * 3.8 + sideX * 1.1,
+            rawCam.y + 1.45,
+            rawCam.z + backZ * 3.8 + sideZ * 1.1
+        );
 
         phase = Phase.WORLD_SEQUENCE;
         phaseStartNanos = System.nanoTime();
@@ -247,6 +259,39 @@ public final class UnlockCinematicController {
         float yaw = lerpAngle(startYaw, desiredYaw, blendOrient);
         float pitch = Mth.lerp(blendOrient, startPitch, Mth.clamp(desiredPitch, -82.0F, 76.0F));
         return new double[] {cx, cy, cz, yaw, pitch};
+    }
+
+    /** Dynamic cinematic FOV multiplier for breathing depth feel (100% shader & Sodium compatible). */
+    public static double computeFovMultiplier() {
+        if (!isWorldPhaseActive()) {
+            return 1.0;
+        }
+        float t = phaseElapsedSeconds();
+        float beamStart = CinematicThemeConfig.get().beamStartSeconds;
+        float ringStart = CinematicThemeConfig.get().ringStartSeconds;
+        float worldDur = CinematicThemeConfig.get().worldDurationSeconds;
+        if (t < beamStart) {
+            float p = easeInOutCubic(Mth.clamp(t / Math.max(0.1F, beamStart), 0.0F, 1.0F));
+            return Mth.lerp(p, 1.0, 0.94);
+        }
+        if (t < ringStart) {
+            float p = easeInOutCubic(Mth.clamp((t - beamStart) / Math.max(0.2F, ringStart - beamStart), 0.0F, 1.0F));
+            return Mth.lerp(p, 0.94, 1.12);
+        }
+        float p = easeOutCubic(Mth.clamp((t - ringStart) / Math.max(0.2F, worldDur - ringStart), 0.0F, 1.0F));
+        return Mth.lerp(p, 1.12, 1.17);
+    }
+
+    /** Smooth 0..1 intensity for cinema letterbox bars & soft peripheral vignette during world phase. */
+    public static float letterboxIntensity() {
+        if (!isWorldPhaseActive()) {
+            return 0.0F;
+        }
+        float t = phaseElapsedSeconds();
+        float dur = CinematicThemeConfig.get().worldDurationSeconds;
+        float fadeIn = easeOutCubic(Mth.clamp(t / 0.45F, 0.0F, 1.0F));
+        float fadeOut = easeOutCubic(Mth.clamp((dur - t) / 0.35F, 0.0F, 1.0F));
+        return fadeIn * fadeOut;
     }
 
     /** 0..1 ignition charge progress around the tower base before the beam fires. */

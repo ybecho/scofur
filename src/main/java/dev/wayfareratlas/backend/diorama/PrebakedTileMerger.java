@@ -39,11 +39,11 @@ public final class PrebakedTileMerger {
     private static final Logger LOGGER = LoggerFactory.getLogger("wayfarer-atlas");
 
     /**
-     * Half-width (in blocks) of the symmetric Hermite smoothstep feather band along locked region
-     * edges (total soft fade = 40 blocks). Set to 0 when smooth border masking is disabled (still
-     * clips at exact 1-block polygon resolution instead of coarse 16-block chunks).
+     * Default outward fog feather extension (in blocks) beyond a region's logical polygon boundary.
+     * Inside the logical polygon is 100% opaque; 0..32 blocks outward smoothly fade to 0% alpha
+     * (clamped strictly inside {@code worldBounds}).
      */
-    public static final double FEATHER_HALF_BLOCKS = 20.0;
+    public static final double DEFAULT_OUTWARD_FEATHER_BLOCKS = 32.0;
 
     private static final ExecutorService MERGE_POOL = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "diorama-region-merger");
@@ -64,7 +64,7 @@ public final class PrebakedTileMerger {
             return keys;
         }
         double units = Projection.TILE_UNITS;
-        double pad = FEATHER_HALF_BLOCKS + 8.0;
+        double pad = DEFAULT_OUTWARD_FEATHER_BLOCKS + 8.0;
         for (long ck : region.coveredChunks()) {
             int cx = (int) (ck >> 32);
             int cz = (int) ck;
@@ -138,7 +138,9 @@ public final class PrebakedTileMerger {
         Set<TileKey> lod0Keys = tileKeysForRegion(region, minY, maxY);
         List<RegionGridIndex.CompiledRegion> effectiveUnlocked =
             (allUnlocked == null || allUnlocked.isEmpty()) ? List.of(region) : List.copyOf(allUnlocked);
-        double featherHalf = WayfarerClientConfig.get().smoothRegionBorderMask ? FEATHER_HALF_BLOCKS : 0.0;
+        double featherOutward = WayfarerClientConfig.get().smoothRegionBorderMask
+            ? (index != null ? index.outwardFeatherBlocks() : DEFAULT_OUTWARD_FEATHER_BLOCKS)
+            : 0.0;
 
         return CompletableFuture.supplyAsync(() -> {
             List<TileKey> missingKeys = new ArrayList<>();
@@ -156,7 +158,7 @@ public final class PrebakedTileMerger {
                 }
                 if (clipAndMergeTile(
                     liveStore, index, effectiveUnlocked, facing, key,
-                    src.pixels(), src.blockLight(), src.spots(), featherHalf
+                    src.pixels(), src.blockLight(), src.spots(), featherOutward
                 )) {
                     refreshed.add(key);
                     TileKey p = key;
@@ -207,15 +209,13 @@ public final class PrebakedTileMerger {
         if (mips == null || mips.length == 0 || mips[0] == null) {
             return false;
         }
-        double featherHalf = WayfarerClientConfig.get().smoothRegionBorderMask ? FEATHER_HALF_BLOCKS : 0.0;
-        boolean changed = clipAndMergeTile(
+        double featherOutward = WayfarerClientConfig.get().smoothRegionBorderMask
+            ? index.outwardFeatherBlocks()
+            : 0.0;
+        return clipAndMergeTile(
             liveStore, index, allUnlocked, Projection.facing(), key,
-            mips[0], freshImage.blockLight(), freshImage.spots(), featherHalf
+            mips[0], freshImage.blockLight(), freshImage.spots(), featherOutward
         );
-        if (changed && (Object) map instanceof MapLevelBridge bridge) {
-            bridge.der$refreshSavedTiles(List.of(key));
-        }
-        return changed;
     }
 
     /**

@@ -2,13 +2,11 @@ package dev.wayfareratlas.backend.diorama.mixin;
 
 import dev.diorama.MapSession;
 import dev.diorama.SettingsScreen;
-import dev.wayfareratlas.backend.diorama.CompressedTileTextures;
-import dev.wayfareratlas.config.WayfarerClientConfig;
 import dev.wayfareratlas.backend.diorama.HardwareProfiler;
-import dev.wayfareratlas.backend.diorama.HeatmapCache;
 import dev.wayfareratlas.backend.diorama.MapLevelBridge;
+import dev.wayfareratlas.codex.client.WayfarerConfigScreen;
+import dev.wayfareratlas.config.WayfarerClientConfig;
 import dev.wayfareratlas.legend.LegendLayersScreen;
-import dev.wayfareratlas.legend.MapLayerConfig;
 import java.util.List;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
@@ -30,10 +28,10 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Populates the dedicated "探索渲染" ({@code diorama.settings.explore_render}) tab inside
- * Diorama's {@link SettingsScreen} with exploration rules, tiered LOD caching (LOD 11..2),
- * live VRAM usage warnings, GPU DXT5 compression toggle + compatibility status, automatic
- * safety guard, one-click hardware recommendation, heatmap, and region-reveal controls.
+ * Clean, uncluttered "探索渲染" ({@code diorama.settings.explore_render}) tab inside Diorama's
+ * {@link SettingsScreen}: keeps only the most-used quick controls on the top page and routes
+ * detailed settings, Legend Layers, Codex/Server toggles, and Developer LOD Testing to clean
+ * secondary sub-screens ({@link WayfarerConfigScreen} &amp; {@link LegendLayersScreen}).
  */
 @Mixin(targets = "dev.diorama.SettingsScreen$SettingsTab", remap = false)
 public abstract class SettingsTabMixin {
@@ -63,12 +61,6 @@ public abstract class SettingsTabMixin {
     @Unique
     private StringWidget der$vramStatusLine;
 
-    @Unique
-    private StringWidget der$hardwareLine;
-
-    @Unique
-    private StringWidget der$safetyNoticeLine;
-
     @Inject(method = "<init>", at = @At("TAIL"), remap = false, require = 0)
     private void der$populateExploreRenderTab(SettingsScreen outer, String key, CallbackInfo ci) {
         if (!"diorama.settings.explore_render".equals(key)) {
@@ -76,13 +68,14 @@ public abstract class SettingsTabMixin {
         }
 
         WayfarerClientConfig cfg = WayfarerClientConfig.get();
-        HardwareProfiler.HardwareInfo hw = HardwareProfiler.probe();
+        HardwareProfiler.probe();
         Font font = Minecraft.getInstance().font;
 
-        // --- Top checkboxes (rendered in 2 neat columns by SettingsTab) ---
+        // --- Quick core toggles ---
         this.toggle("explore_enabled", () -> cfg.enabled, v -> {
             cfg.enabled = v;
             WayfarerClientConfig.save();
+            this.der$applyCacheSettingsNow();
         });
 
         this.toggle("explore_circular", () -> cfg.circular, v -> {
@@ -90,273 +83,109 @@ public abstract class SettingsTabMixin {
             WayfarerClientConfig.save();
         });
 
-        this.toggle("explore_update_seen", () -> cfg.allowExploredUpdates, v -> {
-            cfg.allowExploredUpdates = v;
-            WayfarerClientConfig.save();
-        });
-
-        this.toggle("explore_cache_opt", () -> cfg.cacheOptimizeEnabled, v -> {
-            cfg.cacheOptimizeEnabled = v;
-            WayfarerClientConfig.save();
-            der$applyMapCacheReset();
-            this.der$refreshStatusWidgets();
-        });
-
-        this.toggle("explore_gpu_compression", () -> cfg.gpuTextureCompression && hw.compressionSupported(), v -> {
-            if (v && !CompressedTileTextures.probeSupportOnRenderThread()) {
-                cfg.gpuTextureCompression = false;
-                WayfarerClientConfig.save();
-                this.der$refreshStatusWidgets();
-                return;
-            }
-            cfg.gpuTextureCompression = v;
-            HardwareProfiler.enforceSafety(cfg);
-            WayfarerClientConfig.save();
-            der$applyMapCacheReset();
-            this.der$refreshStatusWidgets();
-        });
-
-        this.toggle("explore_gpu_compress_overview_only", () -> cfg.gpuCompressOverviewOnly, v -> {
-            cfg.gpuCompressOverviewOnly = v;
-            WayfarerClientConfig.save();
-            if (cfg.gpuTextureCompression) {
-                der$applyMapCacheReset();
-            }
-            this.der$refreshStatusWidgets();
-        });
-
-        this.toggle("explore_auto_safety", () -> cfg.autoSafetyGuard, v -> {
-            cfg.autoSafetyGuard = v;
-            boolean fellBack = HardwareProfiler.enforceSafety(cfg);
-            WayfarerClientConfig.save();
-            if (fellBack) {
-                der$applyMapCacheReset();
-                der$reinitScreen(outer);
-            } else {
-                this.der$refreshStatusWidgets();
-            }
-        });
-
-        this.toggle("explore_heatmap", () -> cfg.heatmapEnabled, v -> {
-            cfg.heatmapEnabled = v;
-            WayfarerClientConfig.save();
-            if (!v) {
-                HeatmapCache.clear();
-            }
-        });
-
-        this.toggle("explore_region_system", () -> cfg.regionSystemEnabled, v -> {
-            cfg.regionSystemEnabled = v;
-            WayfarerClientConfig.save();
-        });
-
-        this.toggle("explore_background_prebake", () -> cfg.backgroundPrebakeEnabled, v -> {
-            cfg.backgroundPrebakeEnabled = v;
-            WayfarerClientConfig.save();
-        });
-
-        this.toggle("explore_prebake_in_save", () -> cfg.prebakeInWorldSave, v -> {
-            cfg.prebakeInWorldSave = v;
-            WayfarerClientConfig.save();
-        });
-
-        this.toggle("explore_unlock_cinematic", () -> cfg.unlockCinematicEnabled, v -> {
-            cfg.unlockCinematicEnabled = v;
-            WayfarerClientConfig.save();
-        });
-
-        this.toggle("explore_intercept_tower_tp", () -> cfg.interceptFirstFunctionWarp, v -> {
-            cfg.interceptFirstFunctionWarp = v;
-            WayfarerClientConfig.save();
-        });
-
-        this.toggle("explore_smooth_border_mask", () -> cfg.smoothRegionBorderMask, v -> {
-            cfg.smoothRegionBorderMask = v;
-            WayfarerClientConfig.save();
-            MapLayerConfig.get().syncFromExternalSettings();
-        });
-
-        // Quick launcher for the unified Legend & Map Layers Studio
-        this.open(
-            "explore_open_legend",
-            Component.translatable("diorama.settings.explore_open_legend.btn"),
-            () -> Minecraft.getInstance().setScreen(new LegendLayersScreen(outer))
-        );
-
-        // --- Hardware & Live VRAM Estimate Readout ---
-        this.heading("explore_section_render");
-
-        this.der$hardwareLine = this.der$addInfoLine(font, Component.literal(hw.shortSummary()).withStyle(ChatFormatting.GRAY));
-        this.der$vramStatusLine = this.der$addInfoLine(font, Component.empty());
-        this.der$safetyNoticeLine = this.der$addInfoLine(font, Component.empty());
-        this.der$refreshStatusWidgets();
-
-        // One-click hardware detection & recommended settings button
-        this.open(
-            "explore_detect_recommend",
-            Component.translatable(
-                hw.compressionSupported()
-                    ? "diorama.settings.explore_detect_recommend.supported"
-                    : "diorama.settings.explore_detect_recommend.fallback"
-            ),
-            () -> {
-                HardwareProfiler.probe();
-                HardwareProfiler.applyRecommended(cfg);
-                der$applyMapCacheReset();
-                der$reinitScreen(outer);
-            }
-        );
-
-        // Pinned floor LOD slider: index 0 = LOD 11 (safest/smallest) .. index 9 = LOD 2 (finest/heaviest)
-        int lodCount = WayfarerClientConfig.MAX_PINNED_LOD - WayfarerClientConfig.MIN_PINNED_LOD + 1; // 10 steps (11..2)
-        int currentLodIdx = WayfarerClientConfig.MAX_PINNED_LOD - cfg.pinnedMinLod;
-        this.slider(
-            "explore_pinned_lod",
-            Math.max(0, Math.min(lodCount - 1, currentLodIdx)),
-            lodCount,
-            idx -> {
-                int newLod = WayfarerClientConfig.MAX_PINNED_LOD - idx;
-                cfg.pinnedMinLod = newLod;
-                boolean fellBack = HardwareProfiler.enforceSafety(cfg);
-                WayfarerClientConfig.save();
-                der$applyMapCacheReset();
-                if (fellBack) {
-                    der$reinitScreen(outer);
-                } else {
-                    this.der$refreshStatusWidgets();
-                }
-            },
-            idx -> {
-                int lod = WayfarerClientConfig.MAX_PINNED_LOD - idx;
-                HardwareProfiler.UsageEstimate est = HardwareProfiler.estimate(
-                    lod, cfg.maxStreamingTiles, cfg.gpuTextureCompression, cfg.gpuCompressOverviewOnly
-                );
-                ChatFormatting color = switch (est.risk()) {
-                    case SAFE -> ChatFormatting.GREEN;
-                    case CAUTION -> ChatFormatting.YELLOW;
-                    case DANGER -> ChatFormatting.RED;
-                };
-                return Component.literal(String.format("LOD %d~11 (~%.0f MB)", lod, est.pinnedVramMb()))
-                    .withStyle(color);
-            }
-        );
-
-        // Streaming LRU cap slider (64..2048)
-        int streamSteps = (WayfarerClientConfig.MAX_STREAMING_TILES - WayfarerClientConfig.MIN_STREAMING_TILES)
-            / WayfarerClientConfig.STREAMING_TILES_STEP + 1;
-        int currentStreamIdx = (cfg.maxStreamingTiles - WayfarerClientConfig.MIN_STREAMING_TILES)
-            / WayfarerClientConfig.STREAMING_TILES_STEP;
-        this.slider(
-            "explore_streaming_limit",
-            Math.max(0, Math.min(streamSteps - 1, currentStreamIdx)),
-            streamSteps,
-            idx -> {
-                cfg.maxStreamingTiles = WayfarerClientConfig.MIN_STREAMING_TILES + idx * WayfarerClientConfig.STREAMING_TILES_STEP;
-                boolean fellBack = HardwareProfiler.enforceSafety(cfg);
-                WayfarerClientConfig.save();
-                if (fellBack) {
-                    der$reinitScreen(outer);
-                } else {
-                    this.der$refreshStatusWidgets();
-                }
-            },
-            idx -> {
-                int cap = WayfarerClientConfig.MIN_STREAMING_TILES + idx * WayfarerClientConfig.STREAMING_TILES_STEP;
-                return Component.literal(cap + " tiles");
-            }
-        );
-
-        // --- Exploration & Heatmap sliders ---
-        this.heading("explore_section_radius");
-
+        // --- Quick sliders ---
         int radiusCount = WayfarerClientConfig.MAX_RADIUS_CHUNKS - WayfarerClientConfig.MIN_RADIUS_CHUNKS + 1;
         this.slider(
             "explore_radius",
             cfg.radiusChunks - WayfarerClientConfig.MIN_RADIUS_CHUNKS,
             radiusCount,
-            idx -> {
-                cfg.radiusChunks = WayfarerClientConfig.MIN_RADIUS_CHUNKS + idx;
+            i -> {
+                cfg.radiusChunks = WayfarerClientConfig.MIN_RADIUS_CHUNKS + i;
                 WayfarerClientConfig.save();
             },
-            idx -> {
-                int chunks = WayfarerClientConfig.MIN_RADIUS_CHUNKS + idx;
-                return Component.literal(chunks + " chunks (" + (chunks * 16) + "m)");
+            i -> {
+                int chunks = WayfarerClientConfig.MIN_RADIUS_CHUNKS + i;
+                return Component.literal(chunks + " 区块 (" + (chunks * 16) + "格)");
             }
         );
 
-        int opacitySteps = (WayfarerClientConfig.MAX_HEATMAP_OPACITY - WayfarerClientConfig.MIN_HEATMAP_OPACITY)
-            / WayfarerClientConfig.HEATMAP_OPACITY_STEP + 1;
-        int currentOpacityIdx = (cfg.heatmapOpacity - WayfarerClientConfig.MIN_HEATMAP_OPACITY)
-            / WayfarerClientConfig.HEATMAP_OPACITY_STEP;
+        int lodCount = WayfarerClientConfig.MAX_PINNED_LOD - WayfarerClientConfig.MIN_PINNED_LOD + 1;
         this.slider(
-            "explore_heatmap_opacity",
-            Math.max(0, Math.min(opacitySteps - 1, currentOpacityIdx)),
-            opacitySteps,
-            idx -> {
-                cfg.heatmapOpacity = WayfarerClientConfig.MIN_HEATMAP_OPACITY + idx * WayfarerClientConfig.HEATMAP_OPACITY_STEP;
+            "explore_pinned_lod",
+            WayfarerClientConfig.MAX_PINNED_LOD - cfg.pinnedMinLod,
+            lodCount,
+            i -> {
+                cfg.pinnedMinLod = WayfarerClientConfig.MAX_PINNED_LOD - i;
+                HardwareProfiler.enforceSafety(cfg);
                 WayfarerClientConfig.save();
+                this.der$refreshStatusText();
+                this.der$applyCacheSettingsNow();
             },
-            idx -> Component.literal((WayfarerClientConfig.MIN_HEATMAP_OPACITY + idx * WayfarerClientConfig.HEATMAP_OPACITY_STEP) + "%")
+            i -> Component.literal("LOD " + (WayfarerClientConfig.MAX_PINNED_LOD - i) + "~11")
         );
         this.lastTwoSideBySide();
+
+        // Compact live VRAM/Dev summary line
+        this.der$vramStatusLine = new StringWidget(Component.empty(), font);
+        this.wide.add(this.der$vramStatusLine);
+        this.headings.add(this.der$vramStatusLine);
+        this.der$refreshStatusText();
+
+        // --- Clean Secondary Sub-Menus ---
+        this.heading("explore_section_submenus");
+
+        this.open(
+            "explore_open_lod",
+            Component.translatable("diorama.settings.explore_open_lod.btn"),
+            () -> Minecraft.getInstance().setScreen(new WayfarerConfigScreen(outer, WayfarerConfigScreen.TAB_LOD))
+        );
+        this.open(
+            "explore_open_region",
+            Component.translatable("diorama.settings.explore_open_region.btn"),
+            () -> Minecraft.getInstance().setScreen(new WayfarerConfigScreen(outer, WayfarerConfigScreen.TAB_REGION))
+        );
+        this.lastTwoSideBySide();
+
+        this.open(
+            "explore_open_legend",
+            Component.translatable("diorama.settings.explore_open_legend.btn"),
+            () -> Minecraft.getInstance().setScreen(new LegendLayersScreen(outer))
+        );
+        this.open(
+            "explore_open_codex",
+            Component.translatable("diorama.settings.explore_open_codex.btn"),
+            () -> Minecraft.getInstance().setScreen(new WayfarerConfigScreen(outer, WayfarerConfigScreen.TAB_CODEX))
+        );
+        this.lastTwoSideBySide();
+
+        this.open(
+            "explore_open_dev",
+            Component.translatable("diorama.settings.explore_open_dev.btn"),
+            () -> Minecraft.getInstance().setScreen(new WayfarerConfigScreen(outer, WayfarerConfigScreen.TAB_DEV))
+        );
     }
 
     @Unique
-    private StringWidget der$addInfoLine(Font font, Component text) {
-        StringWidget widget = new StringWidget(text, font);
-        this.headings.add(widget);
-        this.wide.add(widget);
-        return widget;
-    }
-
-    @Unique
-    private void der$refreshStatusWidgets() {
+    private void der$refreshStatusText() {
         if (this.der$vramStatusLine == null) {
             return;
         }
         WayfarerClientConfig cfg = WayfarerClientConfig.get();
-        HardwareProfiler.HardwareInfo hw = HardwareProfiler.current();
         HardwareProfiler.UsageEstimate est = HardwareProfiler.estimate(cfg);
-
-        ChatFormatting color = switch (est.risk()) {
-            case SAFE -> ChatFormatting.GREEN;
-            case CAUTION -> ChatFormatting.YELLOW;
-            case DANGER -> ChatFormatting.RED;
-        };
-        String riskTag = switch (est.risk()) {
-            case SAFE -> "安全";
-            case CAUTION -> "偏高";
-            case DANGER -> "过高!";
-        };
-        String dxtTag = cfg.gpuTextureCompression && hw.compressionSupported()
-            ? "DXT5已开"
-            : (hw.compressionSupported() ? "DXT5可用" : "DXT5不支持");
-
-        this.der$vramStatusLine.setMessage(Component.literal(String.format(
-            "12K预估显存: %.0f MB [%s] | 预算:%d MB | %s",
-            est.totalVramMb(), riskTag, hw.safeMapVramBudgetMb(), dxtTag
-        )).withStyle(color));
-
-        String notice = HardwareProfiler.lastSafetyNotice();
-        if (notice == null || notice.isEmpty()) {
-            this.der$safetyNoticeLine.visible = false;
-        } else {
-            this.der$safetyNoticeLine.visible = true;
-            this.der$safetyNoticeLine.setMessage(Component.literal("⚠ " + notice).withStyle(ChatFormatting.GOLD));
+        String devTag = "";
+        if (cfg.devForcedLod >= 0) {
+            devTag += " | [DEV 仅LOD " + cfg.devForcedLod + "]";
         }
+        if (cfg.devDisableFog) {
+            devTag += " | [DEV 无迷雾]";
+        }
+        ChatFormatting col = switch (est.risk()) {
+            case LOW -> ChatFormatting.GREEN;
+            case MEDIUM -> ChatFormatting.YELLOW;
+            case HIGH -> ChatFormatting.GOLD;
+            case CRITICAL -> ChatFormatting.RED;
+        };
+        this.der$vramStatusLine.setMessage(Component.literal(String.format(
+            "12K 预估显存: %.0f MB [%s]%s",
+            est.totalVramMb(), est.risk(), devTag
+        )).withStyle(col));
     }
 
     @Unique
-    private static void der$applyMapCacheReset() {
+    private void der$applyCacheSettingsNow() {
         MapSession session = MapSession.get();
         if (session != null && (Object) session.map() instanceof MapLevelBridge bridge) {
             bridge.der$applyCacheSettingsNow();
         }
-    }
-
-    @Unique
-    private static void der$reinitScreen(SettingsScreen outer) {
-        Minecraft mc = Minecraft.getInstance();
-        outer.init(mc, outer.width, outer.height);
     }
 }

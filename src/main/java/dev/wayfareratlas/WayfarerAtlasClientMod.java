@@ -14,6 +14,7 @@ import dev.wayfareratlas.codex.CodexMapPinProvider;
 import dev.wayfareratlas.codex.PlayerCodexData;
 import dev.wayfareratlas.codex.client.CodexScreen;
 import dev.wayfareratlas.codex.client.VillagerRerollPanel;
+import dev.wayfareratlas.codex.client.WayfarerConfigScreen;
 import dev.wayfareratlas.config.CinematicThemeConfig;
 import dev.wayfareratlas.config.WayfarerClientConfig;
 import dev.wayfareratlas.legend.LegendLayersScreen;
@@ -407,6 +408,16 @@ public final class WayfarerAtlasClientMod implements ClientModInitializer {
                 })
                 .then(ClientCommandManager.literal("codex").executes(ctx -> {
                     openCodex(Minecraft.getInstance());
+                    return 1;
+                }))
+                .then(ClientCommandManager.literal("config").executes(ctx -> {
+                    Minecraft mc = Minecraft.getInstance();
+                    mc.setScreen(new WayfarerConfigScreen(mc.screen, WayfarerConfigScreen.TAB_EXPLORE));
+                    return 1;
+                }))
+                .then(ClientCommandManager.literal("dev").executes(ctx -> {
+                    Minecraft mc = Minecraft.getInstance();
+                    mc.setScreen(new WayfarerConfigScreen(mc.screen, WayfarerConfigScreen.TAB_DEV));
                     return 1;
                 }))
                 .then(ClientCommandManager.literal("legend").executes(ctx -> {

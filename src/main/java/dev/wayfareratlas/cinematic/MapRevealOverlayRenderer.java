@@ -133,17 +133,29 @@ public final class MapRevealOverlayRenderer {
             }
             float opacity = Mth.clamp(entry.opacity / 100.0F, 0.05F, 1.0F);
             if (MapLayerConfig.LAYER_BORDER_MASK.equals(entry.id)) {
-                if (!index.isEmpty() && store != null) {
-                    List<RegionGridIndex.CompiledRegion> unlockedRegions = new ArrayList<>();
-                    for (RegionGridIndex.CompiledRegion region : index.regions()) {
-                        if (store.isRegionUnlocked(region.definition().id)) {
-                            unlockedRegions.add(region);
+                if (!index.isEmpty()) {
+                    if (store != null && !WayfarerClientConfig.get().devDisableFog) {
+                        List<RegionGridIndex.CompiledRegion> unlockedRegions = new ArrayList<>();
+                        for (RegionGridIndex.CompiledRegion region : index.regions()) {
+                            if (store.isRegionUnlocked(region.definition().id)) {
+                                unlockedRegions.add(region);
+                            }
+                        }
+                        if (!unlockedRegions.isEmpty()) {
+                            renderSmoothFrontierMask(
+                                graphics, index, unlockedRegions, opacity,
+                                centerU, centerV, zoom, screenWidth, screenHeight
+                            );
                         }
                     }
-                    if (!unlockedRegions.isEmpty()) {
-                        renderSmoothFrontierMask(
-                            graphics, index, unlockedRegions, opacity,
-                            centerU, centerV, zoom, screenWidth, screenHeight
+                    if (WayfarerClientConfig.get().showRegionBorderLines) {
+                        renderLogicalBorderLines(
+                            graphics, index, centerU, centerV, zoom, screenWidth, screenHeight
+                        );
+                    }
+                    if (WayfarerClientConfig.get().showRegionNameWatermarks && zoom <= 0.42) {
+                        renderRegionNameWatermarks(
+                            graphics, index, store, centerU, centerV, zoom, screenWidth, screenHeight
                         );
                     }
                 }
@@ -810,6 +822,120 @@ public final class MapRevealOverlayRenderer {
             buf.vertex(mat, cx + c0 * outerR, cy + s0 * outerR, 0.0F).color(cr, cg, cb, outerAlpha).endVertex();
         }
         BufferUploader.drawWithShader(buf.end());
+    }
+
+    private static void renderLogicalBorderLines(
+        GuiGraphics graphics,
+        RegionGridIndex index,
+        double centerU,
+        double centerV,
+        double zoom,
+        int screenWidth,
+        int screenHeight
+    ) {
+        Matrix4f mat = graphics.pose().last().pose();
+        BufferBuilder buf = Tesselator.getInstance().getBuilder();
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.disableCull();
+        RenderSystem.setShader(GameRenderer::getPositionColorShader);
+        buf.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+        boolean any = false;
+
+        // 1. Optional worldBounds rectangle in gold
+        RegionGridIndex.WorldBounds wb = index.worldBounds();
+        if (wb != null) {
+            double[][] box = {
+                {wb.minX(), wb.minZ()},
+                {wb.maxX(), wb.minZ()},
+                {wb.maxX(), wb.maxZ()},
+                {wb.minX(), wb.maxZ()}
+            };
+            any |= emitThinOutlineRing(buf, mat, box, 1.0F, 0.82F, 0.34F, 0.88F, 1.8F, centerU, centerV, zoom, screenWidth, screenHeight);
+        }
+
+        // 2. Logical region polygon borders in crisp cyan
+        for (RegionGridIndex.CompiledRegion region : index.regions()) {
+            for (RegionDefinition.ShapeSpec shape : region.definition().shapes) {
+                if (shape.type() != RegionDefinition.ShapeType.POLYGON) continue;
+                if (shape.outer() != null && shape.outer().length >= 3) {
+                    any |= emitThinOutlineRing(buf, mat, shape.outer(), 0.35F, 0.92F, 1.0F, 0.72F, 1.2F, centerU, centerV, zoom, screenWidth, screenHeight);
+                }
+            }
+        }
+        if (any) {
+            BufferUploader.drawWithShader(buf.end());
+        } else {
+            buf.end().release();
+        }
+        RenderSystem.enableCull();
+    }
+
+    private static boolean emitThinOutlineRing(
+        BufferBuilder buf,
+        Matrix4f mat,
+        double[][] ring,
+        float r, float g, float b, float a,
+        float halfWidthPx,
+        double centerU, double centerV, double zoom,
+        int screenW, int screenH
+    ) {
+        boolean any = false;
+        int n = ring.length;
+        for (int i = 0; i < n; i++) {
+            double[] p0 = ring[i];
+            double[] p1 = ring[(i + 1) % n];
+            float x0 = toScreenX(MapBackendRegistry.active().projectU(p0[0], p0[1]), centerU, zoom, screenW);
+            float y0 = toScreenY(MapBackendRegistry.active().projectV(p0[0], FRONTIER_REF_Y, p0[1]), centerV, zoom, screenH);
+            float x1 = toScreenX(MapBackendRegistry.active().projectU(p1[0], p1[1]), centerU, zoom, screenW);
+            float y1 = toScreenY(MapBackendRegistry.active().projectV(p1[0], FRONTIER_REF_Y, p1[1]), centerV, zoom, screenH);
+            if ((x0 < -40 && x1 < -40) || (x0 > screenW + 40 && x1 > screenW + 40)
+                || (y0 < -40 && y1 < -40) || (y0 > screenH + 40 && y1 > screenH + 40)) {
+                continue;
+            }
+            float dx = x1 - x0;
+            float dy = y1 - y0;
+            float len = (float) Math.hypot(dx, dy);
+            if (len < 0.5F) continue;
+            float nx = (-dy / len) * halfWidthPx;
+            float ny = (dx / len) * halfWidthPx;
+            buf.vertex(mat, x0 - nx, y0 - ny, 0.0F).color(r, g, b, a).endVertex();
+            buf.vertex(mat, x1 - nx, y1 - ny, 0.0F).color(r, g, b, a).endVertex();
+            buf.vertex(mat, x1 + nx, y1 + ny, 0.0F).color(r, g, b, a).endVertex();
+            buf.vertex(mat, x0 + nx, y0 + ny, 0.0F).color(r, g, b, a).endVertex();
+            any = true;
+        }
+        return any;
+    }
+
+    private static void renderRegionNameWatermarks(
+        GuiGraphics graphics,
+        RegionGridIndex index,
+        ExploredChunkStore store,
+        double centerU,
+        double centerV,
+        double zoom,
+        int screenWidth,
+        int screenHeight
+    ) {
+        Font font = Minecraft.getInstance().font;
+        boolean showAll = WayfarerClientConfig.get().devDisableFog;
+        for (RegionGridIndex.CompiledRegion region : index.regions()) {
+            boolean unlocked = showAll || (store != null && store.isRegionUnlocked(region.definition().id));
+            if (!unlocked) continue;
+            double cx = region.centerBlockX();
+            double cz = region.centerBlockZ();
+            float sx = toScreenX(MapBackendRegistry.active().projectU(cx, cz), centerU, zoom, screenWidth);
+            float sy = toScreenY(MapBackendRegistry.active().projectV(cx, FRONTIER_REF_Y, cz), centerV, zoom, screenHeight);
+            if (sx < -60 || sx > screenWidth + 60 || sy < -20 || sy > screenHeight + 20) continue;
+            String name = region.definition().name;
+            if (name == null || name.isBlank()) continue;
+            int tw = font.width(name);
+            int ix = Math.round(sx) - tw / 2;
+            int iy = Math.round(sy) - 4;
+            graphics.fill(ix - 3, iy - 1, ix + tw + 3, iy + 9, 0x660B101A);
+            graphics.drawString(font, name, ix, iy, 0xDCEFE6C8, true);
+        }
     }
 
     private static float toScreenX(double u, double centerU, double zoom, int width) {
