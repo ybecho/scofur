@@ -170,10 +170,9 @@ public abstract class SettingsTabMixin {
             devTag += " | [DEV 无迷雾]";
         }
         ChatFormatting col = switch (est.risk()) {
-            case LOW -> ChatFormatting.GREEN;
-            case MEDIUM -> ChatFormatting.YELLOW;
-            case HIGH -> ChatFormatting.GOLD;
-            case CRITICAL -> ChatFormatting.RED;
+            case SAFE -> ChatFormatting.GREEN;
+            case CAUTION -> ChatFormatting.YELLOW;
+            case DANGER -> ChatFormatting.RED;
         };
         this.der$vramStatusLine.setMessage(Component.literal(String.format(
             "12K 预估显存: %.0f MB [%s]%s",
