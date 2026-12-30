@@ -149,10 +149,16 @@ public abstract class SettingsTabMixin {
         this.lastTwoSideBySide();
 
         this.open(
+            "explore_open_buttons",
+            Component.translatable("diorama.settings.explore_open_buttons.btn"),
+            () -> Minecraft.getInstance().setScreen(new WayfarerConfigScreen(outer, WayfarerConfigScreen.TAB_BUTTONS))
+        );
+        this.open(
             "explore_open_dev",
             Component.translatable("diorama.settings.explore_open_dev.btn"),
             () -> Minecraft.getInstance().setScreen(new WayfarerConfigScreen(outer, WayfarerConfigScreen.TAB_DEV))
         );
+        this.lastTwoSideBySide();
     }
 
     @Unique

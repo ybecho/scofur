@@ -68,8 +68,10 @@ public class WayfarerConfigScreen extends Screen {
         "开发调试"
     };
 
-    private static final int HEADER_H = 72;
-    private static final int FOOTER_H = 34;
+    private static final int HEADER_H = 30;
+    private static final int FOOTER_H = 32;
+    private static final int SIDEBAR_W = 78;
+    private static final int SIDEBAR_TAB_H = 22;
 
     private final Screen parent;
     private int activeTab;
@@ -97,8 +99,9 @@ public class WayfarerConfigScreen extends Screen {
     private String searchQuery = "";
 
     // Cached layout geometry
+    private int frameX, frameW;
+    private int sidebarX, sidebarY;
     private int listX, listY, listW, listH;
-    private int tabLeft, tabW, tabGap;
 
     public WayfarerConfigScreen(Screen parent) {
         this(parent, TAB_EXPLORE);
@@ -127,22 +130,25 @@ public class WayfarerConfigScreen extends Screen {
     protected void init() {
         this.clearWidgets();
 
-        this.listW = Math.min(390, this.width - 28);
-        this.listX = (this.width - this.listW) / 2;
-        this.listY = HEADER_H;
-        this.listH = Math.max(80, this.height - HEADER_H - FOOTER_H);
+        this.frameW = Math.min(440, this.width - 20);
+        this.frameX = (this.width - this.frameW) / 2;
+        this.sidebarX = this.frameX;
+        this.sidebarY = HEADER_H + 4;
+        this.listX = this.frameX + SIDEBAR_W + 6;
+        this.listY = HEADER_H + 4;
+        this.listW = this.frameW - SIDEBAR_W - 6;
+        this.listH = Math.max(80, this.height - HEADER_H - FOOTER_H - 8);
 
-        this.tabGap = 3;
-        this.tabW = (this.listW - this.tabGap * (TAB_LABELS.length - 1)) / TAB_LABELS.length;
-        this.tabLeft = this.listX;
+        // Compact search box + Reset button on the right side of the slim top header bar
+        int barY = 7;
+        int resetW = 42;
+        int searchW = Math.min(130, Math.max(80, this.listW / 2));
+        int resetX = this.frameX + this.frameW - resetW;
+        int searchX = resetX - searchW - 4;
 
-        // Cross-tab live search box + per-tab Reset button
-        int barY = 48;
-        int resetW = 66;
-        int searchW = this.listW - resetW - 6;
-        this.searchBox = new EditBox(this.font, this.listX, barY, searchW, 18, Component.literal("搜索配置项"));
-        this.searchBox.setHint(Component.literal("搜索全部配置项…").withStyle(ChatFormatting.DARK_GRAY));
-        this.searchBox.setMaxLength(32);
+        this.searchBox = new EditBox(this.font, searchX, barY, searchW, 16, Component.literal("搜索"));
+        this.searchBox.setHint(Component.literal("搜索配置…").withStyle(ChatFormatting.DARK_GRAY));
+        this.searchBox.setMaxLength(28);
         this.searchBox.setValue(this.searchQuery);
         this.searchBox.setResponder(q -> {
             this.searchQuery = q == null ? "" : q.trim();
@@ -152,18 +158,18 @@ public class WayfarerConfigScreen extends Screen {
         this.addRenderableWidget(this.searchBox);
 
         this.addRenderableWidget(Button.builder(
-            Component.literal("恢复默认"),
+            Component.literal("重置"),
             b -> {
                 WayfarerClientConfig.get().resetTabDefaults(this.activeTab);
                 MapBackendRegistry.active().applyCacheSettingsNow();
-                this.statusBanner = "已将「" + TAB_LABELS[this.activeTab] + "」恢复为默认配置";
+                this.statusBanner = "已将「" + TAB_LABELS[this.activeTab] + "」恢复默认";
                 this.rebuildRows();
             }
-        ).bounds(this.listX + searchW + 6, barY, resetW, 18).build());
+        ).bounds(resetX, barY, resetW, 16).build());
 
         this.rebuildRows();
 
-        int footY = this.height - 26;
+        int footY = this.height - 25;
         this.addRenderableWidget(Button.builder(
             Component.translatable("config.wayfarer_atlas.save"),
             b -> this.saveAndClose()
@@ -212,8 +218,19 @@ public class WayfarerConfigScreen extends Screen {
     }
 
     private void collectTabRows(int tab, List<Row> out) {
+        if (out == this.rows) {
+            this.buildRowsForTab(tab);
+            return;
+        }
         List<Row> backup = new ArrayList<>(this.rows);
         this.rows.clear();
+        this.buildRowsForTab(tab);
+        out.addAll(this.rows);
+        this.rows.clear();
+        this.rows.addAll(backup);
+    }
+
+    private void buildRowsForTab(int tab) {
         switch (tab) {
             case TAB_EXPLORE -> buildExploreRows();
             case TAB_LOD -> buildLodRows();
@@ -223,9 +240,6 @@ public class WayfarerConfigScreen extends Screen {
             case TAB_DEV -> buildDevRows();
             default -> buildExploreRows();
         }
-        out.addAll(this.rows);
-        this.rows.clear();
-        this.rows.addAll(backup);
     }
 
     private void clampScroll() {
@@ -768,31 +782,35 @@ public class WayfarerConfigScreen extends Screen {
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         this.renderBackground(g);
 
-        // Top header bar backdrop
-        g.fill(0, 0, this.width, HEADER_H - 2, 0xCC11161F);
-        g.fill(0, HEADER_H - 2, this.width, HEADER_H - 1, 0xFF283344);
+        // Slim top header bar backdrop
+        g.fill(0, 0, this.width, HEADER_H, 0xCC11161F);
+        g.fill(0, HEADER_H, this.width, HEADER_H + 1, 0xFF283344);
 
-        // Title
-        g.drawCenteredString(this.font, this.title, this.width / 2, 7, 0xFFF3F6FA);
+        // Left-aligned title inside top bar
+        g.drawString(this.font, this.title, this.frameX + 2, 11, 0xFFF3F6FA, true);
 
-        // Jade-style flat category tabs with teal underline
-        int tabY = 23;
-        int tabH = 21;
+        // Left vertical Jade-style sidebar column
+        g.fill(this.sidebarX, this.sidebarY, this.sidebarX + SIDEBAR_W, this.listY + this.listH, 0xAA0E131C);
+        g.fill(this.sidebarX + SIDEBAR_W, this.sidebarY, this.sidebarX + SIDEBAR_W + 1, this.listY + this.listH, 0xFF253042);
+
         for (int i = 0; i < TAB_LABELS.length; i++) {
-            int tx = this.tabLeft + i * (this.tabW + this.tabGap);
-            boolean active = (i == this.activeTab);
-            boolean hovered = mouseX >= tx && mouseX < tx + this.tabW && mouseY >= tabY && mouseY < tabY + tabH;
-            int bg = active ? 0xFF1D2938 : (hovered ? 0xAA1B2330 : 0x66121720);
-            g.fill(tx, tabY, tx + this.tabW, tabY + tabH, bg);
+            int ty = this.sidebarY + 4 + i * (SIDEBAR_TAB_H + 2);
+            boolean active = (i == this.activeTab) && (this.searchQuery == null || this.searchQuery.isEmpty());
+            boolean hovered = mouseX >= this.sidebarX && mouseX < this.sidebarX + SIDEBAR_W
+                && mouseY >= ty && mouseY < ty + SIDEBAR_TAB_H;
+            int bg = active ? 0xFF1D2C3D : (hovered ? 0xAA192332 : 0x00000000);
+            if (bg != 0) {
+                g.fill(this.sidebarX + 2, ty, this.sidebarX + SIDEBAR_W - 2, ty + SIDEBAR_TAB_H, bg);
+            }
             if (active) {
-                g.fill(tx, tabY + tabH - 2, tx + this.tabW, tabY + tabH, 0xFF2CC990);
+                g.fill(this.sidebarX + 2, ty + 2, this.sidebarX + 5, ty + SIDEBAR_TAB_H - 2, 0xFF2CC990);
             }
             int txtColor = active ? 0xFFFFFFFF : (hovered ? 0xFFD9E3F0 : 0xFF93A0B4);
-            g.drawCenteredString(this.font, TAB_LABELS[i], tx + this.tabW / 2, tabY + 6, txtColor);
+            g.drawString(this.font, TAB_LABELS[i], this.sidebarX + 11, ty + 7, txtColor, active);
         }
 
-        // Scrollable list dark card container
-        g.fill(this.listX - 4, this.listY, this.listX + this.listW + 4, this.listY + this.listH, 0x9910151E);
+        // Right scrollable list dark card container
+        g.fill(this.listX - 2, this.listY, this.listX + this.listW + 2, this.listY + this.listH, 0x9910151E);
 
         // Render rows with scissor clipping
         Row hoveredRow = null;
@@ -848,15 +866,18 @@ public class WayfarerConfigScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        // Tab bar clicks
-        int tabY = 23;
-        int tabH = 21;
-        if (button == 0 && mouseY >= tabY && mouseY < tabY + tabH) {
+        // Left vertical sidebar clicks
+        if (button == 0 && mouseX >= this.sidebarX && mouseX < this.sidebarX + SIDEBAR_W) {
             for (int i = 0; i < TAB_LABELS.length; i++) {
-                int tx = this.tabLeft + i * (this.tabW + this.tabGap);
-                if (mouseX >= tx && mouseX < tx + this.tabW) {
-                    if (this.activeTab != i) {
+                int ty = this.sidebarY + 4 + i * (SIDEBAR_TAB_H + 2);
+                if (mouseY >= ty && mouseY < ty + SIDEBAR_TAB_H) {
+                    boolean hadSearch = this.searchQuery != null && !this.searchQuery.isEmpty();
+                    if (this.activeTab != i || hadSearch) {
                         this.activeTab = i;
+                        this.searchQuery = "";
+                        if (this.searchBox != null) {
+                            this.searchBox.setValue("");
+                        }
                         this.scrollY = 0.0;
                         this.confirmSoftReset = false;
                         this.statusBanner = "";
@@ -1057,12 +1078,17 @@ public class WayfarerConfigScreen extends Screen {
             }
             g.drawString(font, this.label, x + 8, y + 8, en ? 0xFFE8EEF5 : 0xFF707B8C, false);
 
-            // Modern rounded-look pill toggle switch (36x14)
-            int sw = 36, sh = 14;
+            // Green/Red status text + rounded pill toggle switch (34x14)
+            int sw = 34, sh = 14;
             int sx = x + w - sw - 8;
             int sy = y + (h - sh) / 2;
-            int track = !en ? 0xFF2D333E : (on ? 0xFF26B882 : 0xFF475060);
-            int border = !en ? 0xFF3A414E : (on ? 0xFF4CE0A8 : 0xFF647084);
+
+            String stateTxt = on ? "开" : "关";
+            int stateColor = !en ? 0xFF6B7280 : (on ? 0xFF5CE68A : 0xFFFF6B6B);
+            g.drawString(font, stateTxt, sx - font.width(stateTxt) - 6, y + 8, stateColor, false);
+
+            int track = !en ? 0xFF2D333E : (on ? 0xFF26B882 : 0xFF8C3B44);
+            int border = !en ? 0xFF3A414E : (on ? 0xFF4CE0A8 : 0xFFC25862);
             g.fill(sx + 1, sy, sx + sw - 1, sy + sh, border);
             g.fill(sx, sy + 1, sx + sw, sy + sh - 1, border);
             g.fill(sx + 1, sy + 1, sx + sw - 1, sy + sh - 1, track);
@@ -1448,15 +1474,18 @@ public class WayfarerConfigScreen extends Screen {
             g.fill(downX, by, downX + 16, by + 16, !en || !slot.visible ? 0xFF232934 : (dHover ? 0xFF2B3E54 : 0xFF1B2534));
             g.drawCenteredString(font, "↓", downX + 8, by + 4, en && slot.visible ? 0xFFD6E2F0 : 0xFF606A7A);
 
-            // Toggle switch
-            int track = !en ? 0xFF2D333E : (slot.visible ? 0xFF26B882 : 0xFF475060);
-            int border = !en ? 0xFF3A414E : (slot.visible ? 0xFF4CE0A8 : 0xFF647084);
+            // Toggle switch (green ON / red OFF) + status label
+            int track = !en ? 0xFF2D333E : (slot.visible ? 0xFF26B882 : 0xFF8C3B44);
+            int border = !en ? 0xFF3A414E : (slot.visible ? 0xFF4CE0A8 : 0xFFC25862);
             g.fill(sx + 1, sy, sx + sw - 1, sy + sh, border);
             g.fill(sx, sy + 1, sx + sw, sy + sh - 1, border);
             g.fill(sx + 1, sy + 1, sx + sw - 1, sy + sh - 1, track);
             int knobSize = 10;
             int kx = slot.visible ? (sx + sw - knobSize - 2) : (sx + 2);
             g.fill(kx, sy + 2, kx + knobSize, sy + 2 + knobSize, en ? 0xFFF7FAFF : 0xFF8C96A6);
+            String stTxt = slot.visible ? "开" : "关";
+            int stCol = !en ? 0xFF6B7280 : (slot.visible ? 0xFF5CE68A : 0xFFFF6B6B);
+            g.drawString(font, stTxt, cornerX - font.width(stTxt) - 6, y + 8, stCol, false);
         }
 
         @Override
