@@ -1088,7 +1088,7 @@ public final class MapRevealOverlayRenderer {
                     double z0 = minZ + gz * stepZ;
                     double z1 = z0 + stepZ;
                     double mz = (z0 + z1) * 0.5;
-                    if (!region.containsBlock(mx, mz)) {
+                    if (!index.containsBlockExact(region, mx, mz)) {
                         continue;
                     }
                     float a00 = fogRevealAlpha(x0, z0, rev.originX(), rev.originZ(), waveR, feather) * endFade;

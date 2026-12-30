@@ -477,7 +477,7 @@ public class WayfarerConfigScreen extends Screen {
                 RegionRegistry.reload(worldDir);
                 JsonPinRegistry.reload(worldDir);
                 ExternalIconLoader.reload(worldDir);
-                CinematicThemeConfig.reload();
+                CinematicThemeConfig.reload(worldDir);
                 this.statusBanner = "已热重载区域、图例与主题配置";
             }
         ));
@@ -715,7 +715,7 @@ public class WayfarerConfigScreen extends Screen {
             () -> {
                 if (!regions.isEmpty()) {
                     RegionGridIndex.CompiledRegion sel = regions.get(this.selectedRegionIdx);
-                    RegionUnlockApi.unlock(sel.definition().dimension, sel.definition().id, sel.effectiveAnchor(), false);
+                    RegionUnlockApi.unlockRegionClient(sel.definition().dimension, sel.definition().id, sel.effectiveAnchor(), false);
                     this.statusBanner = "已静默解锁: " + sel.definition().name;
                 }
             },
@@ -725,7 +725,7 @@ public class WayfarerConfigScreen extends Screen {
                 if (!regions.isEmpty()) {
                     RegionGridIndex.CompiledRegion sel = regions.get(this.selectedRegionIdx);
                     Minecraft.getInstance().setScreen(null);
-                    RegionUnlockApi.unlock(sel.definition().dimension, sel.definition().id, sel.effectiveAnchor(), true);
+                    RegionUnlockApi.unlockRegionClient(sel.definition().dimension, sel.definition().id, sel.effectiveAnchor(), true);
                 }
             },
             () -> !regions.isEmpty()
@@ -737,7 +737,7 @@ public class WayfarerConfigScreen extends Screen {
             0x3A6E9E,
             () -> {
                 for (RegionGridIndex.CompiledRegion reg : regions) {
-                    RegionUnlockApi.unlock(reg.definition().dimension, reg.definition().id, reg.effectiveAnchor(), false);
+                    RegionUnlockApi.unlockRegionClient(reg.definition().dimension, reg.definition().id, reg.effectiveAnchor(), false);
                 }
                 this.statusBanner = "已静默解锁全部 " + regions.size() + " 个区域";
             },
@@ -926,7 +926,10 @@ public class WayfarerConfigScreen extends Screen {
         if (sp != null && mc.player != null) {
             ServerPlayer serverPlayer = sp.getPlayerList().getPlayer(mc.player.getUUID());
             if (serverPlayer != null) {
-                ServerRegionManager.resetUnlockedForPlayer(serverPlayer);
+                ServerRegionManager.get().resetUnlockedForPlayer(
+                    serverPlayer,
+                    serverPlayer.level().dimension().location().toString()
+                );
             }
         }
         WayfarerClientConfig cfg = WayfarerClientConfig.get();
