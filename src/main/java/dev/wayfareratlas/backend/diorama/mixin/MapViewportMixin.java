@@ -1,9 +1,12 @@
 package dev.wayfareratlas.backend.diorama.mixin;
 
+import dev.diorama.Facing;
 import dev.diorama.Projection;
 import dev.diorama.bake.TileKey;
-import dev.wayfareratlas.config.WayfarerClientConfig;
+import dev.wayfareratlas.backend.diorama.AtlasTilePolicy;
 import dev.wayfareratlas.backend.diorama.HeatmapCache;
+import dev.wayfareratlas.cinematic.MapRevealOverlayRenderer;
+import dev.wayfareratlas.config.WayfarerClientConfig;
 import dev.diorama.render.Circle;
 import dev.diorama.render.MapLevel;
 import dev.diorama.render.MapTile;
@@ -11,8 +14,10 @@ import dev.diorama.render.MapViewport;
 import dev.diorama.render.gpu.MapCanvas;
 import dev.diorama.render.gpu.MapTexture;
 import dev.diorama.render.gpu.Sampling;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.util.Mth;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
@@ -29,11 +34,75 @@ public abstract class MapViewportMixin {
     @Shadow(remap = false)
     private float opacity;
 
+    @Shadow(remap = false)
+    @Final
+    private int[] maskPixels;
+
+    /**
+     * Takes over Diorama's native procedural cloud fog mask right before it is finalized &amp;
+     * uploaded to the GPU cloud shader, so the REAL volumetric drifting clouds part radially
+     * from the unlocked tower outward until they merge smoothly into the exact region boundary!
+     */
+    @Inject(
+        method = "buildMask",
+        at = @At(
+            value = "INVOKE",
+            target = "Ldev/diorama/render/MapViewport;finish(Ljava/lang/Runnable;Z)V",
+            shift = At.Shift.BEFORE
+        ),
+        remap = false,
+        require = 0
+    )
+    private void wa$applyNativeCloudRevealMask(
+        MapLevel level,
+        MapViewport.View view,
+        double originU,
+        double originV,
+        double texel,
+        int scaleSteps,
+        int fraction,
+        boolean fast,
+        CallbackInfo ci
+    ) {
+        if (view == null || view.layer() != TileKey.SURFACE || this.maskPixels == null) {
+            return;
+        }
+        if (AtlasTilePolicy.isFogDisabled() || !MapRevealOverlayRenderer.hasActiveReveal()) {
+            return;
+        }
+        int maskSize = (int) Math.round(Math.sqrt(this.maskPixels.length));
+        if (maskSize <= 0 || texel <= 0.0) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        String dim = mc != null && mc.level != null ? mc.level.dimension().location().toString() : "minecraft:overworld";
+        Facing facing = Projection.facing();
+        for (int j = 0; j < maskSize; j++) {
+            double v = originV + (j + 0.5) * texel;
+            int tz = (int) Math.floor(Projection.zAt(v, 68.0));
+            int rowOff = j * maskSize;
+            for (int i = 0; i < maskSize; i++) {
+                int idx = rowOff + i;
+                int cur = this.maskPixels[idx] & 0xFF;
+                if (cur == 0) {
+                    continue;
+                }
+                int tx = (int) Math.floor(originU + (i + 0.5) * texel);
+                double wx = facing.worldBlockX(tx, tz) + 0.5;
+                double wz = facing.worldBlockZ(tx, tz) + 0.5;
+                float clear = MapRevealOverlayRenderer.sampleCloudClearFactor(dim, wx, wz);
+                if (clear < 0.999F) {
+                    this.maskPixels[idx] = 0xFF000000 | Math.round(cur * clear);
+                }
+            }
+        }
+    }
+
     @Inject(method = "lodFor(Ldev/diorama/render/MapLevel;Ldev/diorama/render/MapViewport$View;)I", at = @At("HEAD"), cancellable = true, remap = false)
     private static void der$devForceSingleLod(MapLevel level, MapViewport.View view, CallbackInfoReturnable<Integer> cir) {
-        int forced = WayfarerClientConfig.get().devForcedLod;
+        int forced = AtlasTilePolicy.forcedLod();
         if (forced >= 0 && view.layer() == TileKey.SURFACE) {
-            cir.setReturnValue(Mth.clamp(forced, 0, TileKey.MAX_LOD));
+            cir.setReturnValue(forced);
         }
     }
 
@@ -46,7 +115,7 @@ public abstract class MapViewportMixin {
         float night,
         CallbackInfo ci
     ) {
-        if (WayfarerClientConfig.get().devDisableFog) {
+        if (AtlasTilePolicy.isFogDisabled()) {
             ci.cancel();
         }
     }

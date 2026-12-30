@@ -248,7 +248,7 @@ public final class SilentPrebakeManager {
     }
 
     public int bakedCount() {
-        return this.bakedKeys.size();
+        return Math.max(this.bakedKeys.size(), this.batchBakedKeys.size());
     }
 
     public int totalPlannedCount() {
@@ -646,7 +646,7 @@ public final class SilentPrebakeManager {
         }
         this.pendingOverviewRefresh.add(key);
         TileKey parent = key;
-        for (int lod = 1; lod <= TileKey.MAX_LOD; lod++) {
+        for (int lod = key.lod() + 1; lod <= TileKey.MAX_LOD; lod++) {
             parent = parent.parent();
             this.pendingOverviewRefresh.add(parent);
         }
@@ -761,9 +761,12 @@ public final class SilentPrebakeManager {
 
                 TileImage img = this.bakeSingleTileImage(next, looks);
                 if (img != null) {
-                    this.bakedKeys.add(next);
+                    this.batchBakedKeys.add(next);
+                    if (next.lod() == 0) {
+                        this.bakedKeys.add(next);
+                        this.progressDirty = true;
+                    }
                     this.bakedThisSession++;
-                    this.progressDirty = true;
                 }
 
                 long now = System.currentTimeMillis();
@@ -794,26 +797,32 @@ public final class SilentPrebakeManager {
         if (index.isEmpty()) {
             return;
         }
+        // Top-Down architecture: background silent pre-baker warms the overview base LOD (default LOD 3,
+        // ~160 tiles across a 13.8K world -> finishes in ~20-30s instead of 9,500 LOD 0 tiles!).
+        int targetLod = AtlasTilePolicy.overviewBaseLod();
         Set<TileKey> planned = new HashSet<>();
         int minY = this.map.minY();
         int maxY = this.map.maxY();
         for (RegionGridIndex.CompiledRegion region : index.regions()) {
-            planned.addAll(PrebakedTileMerger.tileKeysForRegion(region, minY, maxY));
+            planned.addAll(PrebakedTileMerger.tileKeysForRegionAtLod(region, minY, maxY, targetLod));
         }
+        Set<TileKey> alreadyOnDisk = this.prebakedStore.saved(targetLod);
+        this.batchBakedKeys.addAll(alreadyOnDisk);
         this.totalPlanned = planned.size();
 
         List<TileKey> remaining = new ArrayList<>();
         for (TileKey key : planned) {
-            if (!this.bakedKeys.contains(key)) {
+            if (!alreadyOnDisk.contains(key) && !this.bakedKeys.contains(key)) {
                 remaining.add(key);
             }
         }
 
         // Pre-bake closest tiles around the player first so the player's current region is ready first!
         Entity viewer = MapSession.viewer();
+        double units = (double) Projection.TILE_UNITS * (1 << targetLod);
         if (viewer != null && !remaining.isEmpty()) {
-            double refU = Projection.u(viewer.getX(), viewer.getZ()) / Projection.TILE_UNITS;
-            double refV = Projection.v(viewer.getX(), viewer.getY(), viewer.getZ()) / Projection.TILE_UNITS;
+            double refU = Projection.u(viewer.getX(), viewer.getZ()) / units;
+            double refV = Projection.v(viewer.getX(), viewer.getY(), viewer.getZ()) / units;
             remaining.sort(Comparator.comparingDouble(k -> {
                 double du = (k.tileU() + 0.5) - refU;
                 double dv = (k.tileV() + 0.5) - refV;
@@ -825,8 +834,8 @@ public final class SilentPrebakeManager {
             this.backgroundQueue.addLast(key);
         }
         LOGGER.info(
-            "[Wayfarer Atlas] Pre-bake plan for {}: {} total region tiles, {} already cached, {} remaining",
-            this.dimension, planned.size(), this.bakedKeys.size(), this.backgroundQueue.size()
+            "[Wayfarer Atlas] Top-Down LOD {} pre-bake plan for {}: {} total tiles, {} already cached, {} remaining",
+            targetLod, this.dimension, planned.size(), alreadyOnDisk.size(), this.backgroundQueue.size()
         );
     }
 

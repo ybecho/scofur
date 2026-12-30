@@ -107,6 +107,58 @@ public final class MapRevealOverlayRenderer {
         return hoveredRegion != null || hoveredCustomPin != null;
     }
 
+    public static boolean hasActiveReveal() {
+        return !ACTIVE_REVEALS.isEmpty();
+    }
+
+    /**
+     * Map-mod-agnostic query returning {@code 0.0..1.0} (0 = full cloud cover, 1 = fully clear)
+     * at world coordinates {@code (wx, wz)} during active regional cloud-retreat animations.
+     * Used by {@code MapViewportMixin} to drive Diorama's real procedural cloud shader natively.
+     */
+    public static float sampleCloudClearFactor(String dimension, double wx, double wz) {
+        if (ACTIVE_REVEALS.isEmpty() || dimension == null) {
+            return 1.0F;
+        }
+        RegionGridIndex index = RegionRegistry.indexFor(dimension);
+        if (index.isEmpty()) {
+            return 1.0F;
+        }
+        long now = System.nanoTime();
+        float minClear = 1.0F;
+        for (ActiveFogReveal rev : ACTIVE_REVEALS.values()) {
+            if (!dimension.equals(rev.dimension)) {
+                continue;
+            }
+            if (rev.firstMapFrameNanos == 0L) {
+                rev.firstMapFrameNanos = now;
+            }
+            float tSec = (now - rev.firstMapFrameNanos) / 1_000_000_000.0F;
+            if (tSec >= rev.holdSec + rev.sweepSec) {
+                continue;
+            }
+            RegionGridIndex.CompiledRegion region = index.get(rev.regionId);
+            if (region == null) {
+                continue;
+            }
+            if (wx < region.minBlockX() - 40.0 || wx > region.maxBlockX() + 40.0
+                || wz < region.minBlockZ() - 40.0 || wz > region.maxBlockZ() + 40.0) {
+                continue;
+            }
+            if (!index.containsBlockExact(region, wx, wz)) {
+                continue;
+            }
+            float sweepT = Mth.clamp((tSec - rev.holdSec) / Math.max(0.1F, rev.sweepSec), 0.0F, 1.0F);
+            float eased = UnlockCinematicController.easeOutCubic(sweepT);
+            double waveR = eased * (rev.maxRadius + 32.0);
+            double feather = Math.max(96.0, rev.maxRadius * 0.16);
+            boolean holdFull = tSec < rev.holdSec;
+            float cloudFactor = fogRevealAlpha(wx, wz, rev.originX, rev.originZ, waveR, feather, holdFull) / 0.96F;
+            minClear = Math.min(minClear, Mth.clamp(1.0F - cloudFactor, 0.0F, 1.0F));
+        }
+        return minClear;
+    }
+
     public static BlockPos hoveredPinPos() {
         if (hoveredRegion != null) {
             return hoveredRegion.effectiveAnchor();
@@ -1085,15 +1137,15 @@ public final class MapRevealOverlayRenderer {
                 continue;
             }
 
-            // 1. Polygon-clipped radial cloud fog & luminous retreating wavefront
+            // 1. Subtle luminous wavefront rim strictly clipped inside the region polygon
+            //    (the actual cloud cover itself is driven natively by Diorama's real cloud shader
+            //     via MapViewportMixin -> applyNativeCloudRevealMask, zero fake flat-white quads!)
             int grid = 44;
             double stepX = (maxX - minX) / grid;
             double stepZ = (maxZ - minZ) / grid;
-            float fr = 0.89F, fg = 0.92F, fb = 0.96F;
-            // Cyan-gold luminous wavefront palette
-            float wr = 0.82F, wg = 0.94F, wb = 0.82F;
+            float wr = 0.78F, wg = 0.96F, wb = 0.90F;
 
-            if (sweepT < 1.0F) {
+            if (tSec >= rev.holdSec && sweepT < 1.0F) {
                 for (int gx = 0; gx < grid; gx++) {
                     double x0 = minX + gx * stepX;
                     double x1 = x0 + stepX;
@@ -1105,11 +1157,16 @@ public final class MapRevealOverlayRenderer {
                         if (!index.containsBlockExact(region, mx, mz)) {
                             continue;
                         }
-                        float a00 = fogRevealAlpha(x0, z0, rev.originX, rev.originZ, waveR, feather, tSec < rev.holdSec);
-                        float a10 = fogRevealAlpha(x1, z0, rev.originX, rev.originZ, waveR, feather, tSec < rev.holdSec);
-                        float a11 = fogRevealAlpha(x1, z1, rev.originX, rev.originZ, waveR, feather, tSec < rev.holdSec);
-                        float a01 = fogRevealAlpha(x0, z1, rev.originX, rev.originZ, waveR, feather, tSec < rev.holdSec);
-                        if (a00 <= 0.005F && a10 <= 0.005F && a11 <= 0.005F && a01 <= 0.005F) {
+                        float a00 = fogRevealAlpha(x0, z0, rev.originX, rev.originZ, waveR, feather, false);
+                        float a10 = fogRevealAlpha(x1, z0, rev.originX, rev.originZ, waveR, feather, false);
+                        float a11 = fogRevealAlpha(x1, z1, rev.originX, rev.originZ, waveR, feather, false);
+                        float a01 = fogRevealAlpha(x0, z1, rev.originX, rev.originZ, waveR, feather, false);
+
+                        float rim00 = edgeGlow(a00) * 0.75F;
+                        float rim10 = edgeGlow(a10) * 0.75F;
+                        float rim11 = edgeGlow(a11) * 0.75F;
+                        float rim01 = edgeGlow(a01) * 0.75F;
+                        if (rim00 <= 0.01F && rim10 <= 0.01F && rim11 <= 0.01F && rim01 <= 0.01F) {
                             continue;
                         }
 
@@ -1122,15 +1179,10 @@ public final class MapRevealOverlayRenderer {
                         float sx01 = toScreenX(MapBackendRegistry.active().projectU(x0, z1), centerU, zoom, screenWidth);
                         float sy01 = toScreenY(MapBackendRegistry.active().projectV(x0, FRONTIER_REF_Y, z1), centerV, zoom, screenHeight);
 
-                        float rim00 = edgeGlow(a00);
-                        float rim10 = edgeGlow(a10);
-                        float rim11 = edgeGlow(a11);
-                        float rim01 = edgeGlow(a01);
-
-                        buf.vertex(mat, sx00, sy00, 0.0F).color(Mth.lerp(rim00, fr, wr), Mth.lerp(rim00, fg, wg), Mth.lerp(rim00, fb, wb), a00).endVertex();
-                        buf.vertex(mat, sx10, sy10, 0.0F).color(Mth.lerp(rim10, fr, wr), Mth.lerp(rim10, fg, wg), Mth.lerp(rim10, fb, wb), a10).endVertex();
-                        buf.vertex(mat, sx11, sy11, 0.0F).color(Mth.lerp(rim11, fr, wr), Mth.lerp(rim11, fg, wg), Mth.lerp(rim11, fb, wb), a11).endVertex();
-                        buf.vertex(mat, sx01, sy01, 0.0F).color(Mth.lerp(rim01, fr, wr), Mth.lerp(rim01, fg, wg), Mth.lerp(rim01, fb, wb), a01).endVertex();
+                        buf.vertex(mat, sx00, sy00, 0.0F).color(wr, wg, wb, rim00).endVertex();
+                        buf.vertex(mat, sx10, sy10, 0.0F).color(wr, wg, wb, rim10).endVertex();
+                        buf.vertex(mat, sx11, sy11, 0.0F).color(wr, wg, wb, rim11).endVertex();
+                        buf.vertex(mat, sx01, sy01, 0.0F).color(wr, wg, wb, rim01).endVertex();
                         any = true;
                     }
                 }

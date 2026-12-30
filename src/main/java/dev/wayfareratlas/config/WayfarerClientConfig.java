@@ -51,7 +51,7 @@ public final class WayfarerClientConfig {
 
     // --- Tiered LOD Caching & GPU Compression (Map Backend) ---
     public boolean cacheOptimizeEnabled = true;
-    public int pinnedMinLod = 4;
+    public int pinnedMinLod = 3;
     public int maxStreamingTiles = 256;
     public boolean gpuTextureCompression = false;
     public boolean gpuCompressOverviewOnly = true;

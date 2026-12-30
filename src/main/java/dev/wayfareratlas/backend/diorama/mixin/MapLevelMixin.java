@@ -6,9 +6,10 @@ import dev.diorama.Projection;
 import dev.diorama.bake.TileKey;
 import dev.diorama.data.TileStore;
 import dev.wayfareratlas.config.WayfarerClientConfig;
+import dev.wayfareratlas.backend.diorama.AtlasTilePolicy;
 import dev.wayfareratlas.backend.diorama.HardwareProfiler;
 import dev.wayfareratlas.backend.diorama.MapLevelBridge;
-import dev.wayfareratlas.region.ExploredChunkStore;
+import dev.wayfareratlas.backend.diorama.SilentPrebakeManager;
 import dev.diorama.render.MapLevel;
 import dev.diorama.render.MapTile;
 import java.util.ArrayDeque;
@@ -137,6 +138,12 @@ public abstract class MapLevelMixin implements MapLevelBridge {
             return;
         }
 
+        // While a regional cloud-retreat animation is playing, bump coverageVersion each tick
+        // so Diorama's native procedural cloud shader rebuilds its mask smoothly every frame.
+        if (dev.wayfareratlas.cinematic.MapRevealOverlayRenderer.hasActiveReveal()) {
+            this.coverageVersion++;
+        }
+
         if (this.der$resetRequested) {
             this.der$resetRequested = false;
             this.der$prewarmedStore = null;
@@ -165,14 +172,15 @@ public abstract class MapLevelMixin implements MapLevelBridge {
             return;
         }
 
-        int pinMinLod = cfg.devForcedLod >= 0 ? cfg.devForcedLod : cfg.pinnedMinLod;
+        int pinMinLod = AtlasTilePolicy.effectivePinMinLod();
         if (s != this.der$prewarmedStore || pinMinLod != this.der$prewarmedMinLod) {
             this.der$prewarmedStore = s;
             this.der$prewarmedMinLod = pinMinLod;
             this.der$prewarmQueue.clear();
 
-            if (cfg.devForcedLod >= 0) {
-                Set<TileKey> saved = s.saved(cfg.devForcedLod);
+            int forced = AtlasTilePolicy.forcedLod();
+            if (forced >= 0) {
+                Set<TileKey> saved = s.saved(forced);
                 if (saved != null && !saved.isEmpty()) {
                     for (TileKey key : saved) {
                         if (!key.isCave()) {
@@ -188,7 +196,7 @@ public abstract class MapLevelMixin implements MapLevelBridge {
                         continue;
                     }
                     for (TileKey key : saved) {
-                        if (!key.isCave()) {
+                        if (!key.isCave() && AtlasTilePolicy.isAllowedByExploration(key, this.minY, this.maxY)) {
                             this.der$prewarmQueue.addLast(key);
                         }
                     }
@@ -202,7 +210,9 @@ public abstract class MapLevelMixin implements MapLevelBridge {
                     for (int du = -1; du <= 1; du++) {
                         for (int dv = -1; dv <= 1; dv++) {
                             TileKey near = new TileKey(TileKey.SURFACE, centerTu + du, centerTv + dv, 0);
-                            this.der$prewarmQueue.addLast(near);
+                            if (AtlasTilePolicy.isAllowedByExploration(near, this.minY, this.maxY)) {
+                                this.der$prewarmQueue.addLast(near);
+                            }
                         }
                     }
                 }
@@ -223,76 +233,29 @@ public abstract class MapLevelMixin implements MapLevelBridge {
         }
     }
 
-    @Unique
-    private boolean der$isTileAllowedByExploration(TileKey key) {
-        WayfarerClientConfig cfg = WayfarerClientConfig.get();
-        if (!cfg.enabled || cfg.devDisableFog || key.isCave()) {
-            return true;
-        }
-        ExploredChunkStore explored = ExploredChunkStore.active();
-        if (explored == null) {
-            return true;
-        }
-        if (explored.isCompletelyUnexplored()) {
-            return false;
-        }
-        double units = (double) Projection.TILE_UNITS * (1 << key.lod());
-        double u0 = key.tileU() * units;
-        double u1 = u0 + units;
-        double v0 = key.tileV() * units;
-        double v1 = v0 + units;
-        double tz0 = Projection.zAt(v0, this.minY);
-        double tz1 = Projection.zAt(v1, this.maxY);
-        double minTz = Math.min(tz0, tz1);
-        double maxTz = Math.max(tz0, tz1);
-        Facing facing = Projection.facing();
-        int minBx = Integer.MAX_VALUE;
-        int maxBx = Integer.MIN_VALUE;
-        int minBz = Integer.MAX_VALUE;
-        int maxBz = Integer.MIN_VALUE;
-        int[] xs = {(int) Math.floor(u0), (int) Math.ceil(u1)};
-        int[] zs = {(int) Math.floor(minTz), (int) Math.ceil(maxTz)};
-        for (int tx : xs) {
-            for (int tz : zs) {
-                int wx = facing.worldBlockX(tx, tz);
-                int wz = facing.worldBlockZ(tx, tz);
-                if (wx < minBx) minBx = wx;
-                if (wx > maxBx) maxBx = wx;
-                if (wz < minBz) minBz = wz;
-                if (wz > maxBz) maxBz = wz;
-            }
-        }
-        // Pad by 3 chunks (48 blocks) so 32-block outward feathered borders always remain visible
-        return explored.hasAnyExploredInChunkBox((minBx >> 4) - 3, (minBz >> 4) - 3, (maxBx >> 4) + 3, (maxBz >> 4) + 3);
-    }
-
     @Inject(method = "standIn(Ldev/diorama/bake/TileKey;)Ldev/diorama/render/MapTile;", at = @At("HEAD"), cancellable = true, remap = false)
     private void der$blockOtherLodStandIn(TileKey key, CallbackInfoReturnable<MapTile> cir) {
-        int forcedLod = WayfarerClientConfig.get().devForcedLod;
-        if (forcedLod >= 0 && !key.isCave() && key.lod() != forcedLod) {
+        if (!AtlasTilePolicy.isLodPermitted(key)) {
             cir.setReturnValue(null);
         }
     }
 
     @Inject(method = "loadSaved(Ldev/diorama/bake/TileKey;Ldev/diorama/data/TileStore;)V", at = @At("HEAD"), cancellable = true, remap = false)
     private void der$filterSavedTileLoad(TileKey key, TileStore store, CallbackInfo ci) {
-        WayfarerClientConfig cfg = WayfarerClientConfig.get();
-        int forcedLod = cfg.devForcedLod;
-        if (forcedLod >= 0 && !key.isCave() && key.lod() != forcedLod) {
+        if (!AtlasTilePolicy.isLodPermitted(key)) {
             ci.cancel();
             return;
         }
         // In dev fog-off mode, allow direct zero-spoiler preview of tiles baked into hidden prebaked/
-        if (cfg.devDisableFog && store == this.store && !key.isCave()) {
-            dev.wayfareratlas.backend.diorama.SilentPrebakeManager pre =
-                dev.wayfareratlas.backend.diorama.SilentPrebakeManager.active();
+        if (AtlasTilePolicy.isFogDisabled() && store == this.store && !key.isCave()) {
+            SilentPrebakeManager pre = SilentPrebakeManager.active();
             if (pre != null && pre.hasPrebakedTile(key) && pre.prebakedStore() != store) {
                 this.loadSaved(key, pre.prebakedStore());
                 ci.cancel();
                 return;
             }
         }
-        if (!this.der$isTileAllowedByExploration(key)) {
+        if (!AtlasTilePolicy.isAllowedByExploration(key, this.minY, this.maxY)) {
             this.emptyTiles.add(key);
             ci.cancel();
         }
@@ -305,32 +268,27 @@ public abstract class MapLevelMixin implements MapLevelBridge {
             return;
         }
 
-        int pinMinLod = cfg.pinnedMinLod;
         int streamingCount = 0;
         for (Map.Entry<TileKey, MapTile> e : this.tiles.entrySet()) {
             if (e.getValue().isEmpty()) {
                 continue;
             }
-            TileKey k = e.getKey();
-            boolean pinned = !k.isCave() && k.lod() >= pinMinLod;
-            if (!pinned) {
+            if (!AtlasTilePolicy.isPinned(e.getKey())) {
                 streamingCount++;
             }
         }
 
-        boolean heapPressure = cfg.autoSafetyGuard && HardwareProfiler.isHeapUnderPressure();
-        int effectiveLimit = heapPressure ? Math.max(64, cfg.maxStreamingTiles / 2) : cfg.maxStreamingTiles;
+        int effectiveLimit = AtlasTilePolicy.effectiveStreamingCap();
         if (streamingCount <= effectiveLimit) {
             ci.cancel();
             return;
         }
 
+        boolean heapPressure = cfg.autoSafetyGuard && HardwareProfiler.isHeapUnderPressure();
         int targetKept = heapPressure ? effectiveLimit / 2 : (effectiveLimit * 3 / 4);
         List<Map.Entry<TileKey, MapTile>> evictable = new ArrayList<>();
         for (Map.Entry<TileKey, MapTile> e : this.tiles.entrySet()) {
-            TileKey k = e.getKey();
-            boolean pinned = !k.isCave() && k.lod() >= pinMinLod;
-            if (!pinned) {
+            if (!AtlasTilePolicy.isPinned(e.getKey())) {
                 evictable.add(e);
             }
         }

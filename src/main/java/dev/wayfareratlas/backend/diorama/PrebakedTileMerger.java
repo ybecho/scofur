@@ -142,13 +142,34 @@ public final class PrebakedTileMerger {
         RegionGridIndex.CompiledRegion region,
         List<RegionGridIndex.CompiledRegion> allUnlocked
     ) {
+        return mergeRegionAtLodAsync(map, liveStore, prebakedStore, index, region, allUnlocked, AtlasTilePolicy.overviewBaseLod());
+    }
+
+    /**
+     * Top-Down LOD-aware region merger: clips, 32-block smooth-feathers, and merges all pre-baked
+     * tiles at {@code targetLod} (default {@code LOD 3}, only ~4–10 tiles per region → &lt; 0.1s!)
+     * into {@code liveStore}, rebuilds upper overviews ({@code targetLod+1..11}), and refreshes GPU
+     * immediately so native fog clears instantaneously upon region unlock.
+     *
+     * @return future completing with {@code targetLod} keys not yet pre-baked (for sub-second urgent baking).
+     */
+    public static CompletableFuture<List<TileKey>> mergeRegionAtLodAsync(
+        MapLevel map,
+        TileStore liveStore,
+        TileStore prebakedStore,
+        RegionGridIndex index,
+        RegionGridIndex.CompiledRegion region,
+        List<RegionGridIndex.CompiledRegion> allUnlocked,
+        int targetLod
+    ) {
         if (map == null || liveStore == null || region == null) {
             return CompletableFuture.completedFuture(List.of());
         }
         int minY = map.minY();
         int maxY = map.maxY();
         Facing facing = Projection.facing();
-        Set<TileKey> lod0Keys = tileKeysForRegion(region, minY, maxY);
+        int lod = Math.max(0, Math.min(TileKey.MAX_LOD, targetLod));
+        Set<TileKey> targetKeys = tileKeysForRegionAtLod(region, minY, maxY, lod);
         List<RegionGridIndex.CompiledRegion> effectiveUnlocked =
             (allUnlocked == null || allUnlocked.isEmpty()) ? List.of(region) : List.copyOf(allUnlocked);
         double featherOutward = WayfarerClientConfig.get().smoothRegionBorderMask
@@ -157,13 +178,13 @@ public final class PrebakedTileMerger {
 
         return CompletableFuture.supplyAsync(() -> {
             List<TileKey> missingKeys = new ArrayList<>();
-            if (prebakedStore == null || lod0Keys.isEmpty()) {
-                missingKeys.addAll(lod0Keys);
+            if (prebakedStore == null || targetKeys.isEmpty()) {
+                missingKeys.addAll(targetKeys);
                 return missingKeys;
             }
 
             Set<TileKey> refreshed = new HashSet<>();
-            for (TileKey key : lod0Keys) {
+            for (TileKey key : targetKeys) {
                 TileStore.Saved src = prebakedStore.readSaved(key);
                 if (src == null || src.pixels() == null) {
                     missingKeys.add(key);
@@ -175,7 +196,7 @@ public final class PrebakedTileMerger {
                 )) {
                     refreshed.add(key);
                     TileKey p = key;
-                    for (int lod = 1; lod <= TileKey.MAX_LOD; lod++) {
+                    for (int up = key.lod() + 1; up <= TileKey.MAX_LOD; up++) {
                         p = p.parent();
                         refreshed.add(p);
                     }
@@ -192,8 +213,8 @@ public final class PrebakedTileMerger {
                     bridge.der$refreshSavedTiles(refreshed);
                 }
                 LOGGER.info(
-                    "[Wayfarer Atlas] Merged {} pre-baked tiles for unlocked region '{}' ({} tiles pending bake)",
-                    refreshed.size(), region.definition().id, missingKeys.size()
+                    "[Wayfarer Atlas] Merged {} pre-baked LOD {}+ tiles for unlocked region '{}' ({} pending bake)",
+                    refreshed.size(), lod, region.definition().id, missingKeys.size()
                 );
             }
             return missingKeys;
@@ -347,12 +368,34 @@ public final class PrebakedTileMerger {
                 }
             }
         } else {
-            // Fallback when spots weren't saved: merge non-transparent pixels directly
-            for (int i = 0; i < srcPixels.length; i++) {
-                int sp = srcPixels[i];
-                if ((sp >>> 24) > (mergedPixels[i] >>> 24)) {
-                    mergedPixels[i] = sp;
-                    changed = true;
+            // Overview tiles (lod >= 1) have no per-block TileSpots: apply exact oblique-projected
+            // polygon clipping + 32-block outward smoothstep feathering so region unlocks stay crisp!
+            double minU = key.minU();
+            double minV = key.minV();
+            double unitsPerPixel = key.units() / (double) size;
+            for (int py = 0; py < size; py++) {
+                double v = minV + (py + 0.5) * unitsPerPixel;
+                int tz = (int) Math.floor(Projection.zAt(v, 68.0));
+                int rowOff = py * size;
+                for (int px = 0; px < size; px++) {
+                    int idx = rowOff + px;
+                    int sp = srcPixels[idx];
+                    int srcA = sp >>> 24;
+                    if (srcA == 0) {
+                        continue;
+                    }
+                    int tx = (int) Math.floor(minU + (px + 0.5) * unitsPerPixel);
+                    double wx = facing.worldBlockX(tx, tz) + 0.5;
+                    double wz = facing.worldBlockZ(tx, tz) + 0.5;
+                    double weight = index.sampleCombinedFeatherWeight(unlockedRegions, wx, wz, featherHalf);
+                    if (weight <= 0.004) {
+                        continue;
+                    }
+                    int targetA = weight >= 0.996 ? srcA : (int) Math.round(srcA * weight);
+                    if (targetA > (mergedPixels[idx] >>> 24)) {
+                        mergedPixels[idx] = (targetA << 24) | (sp & 0x00FFFFFF);
+                        changed = true;
+                    }
                 }
             }
         }
