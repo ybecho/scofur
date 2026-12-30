@@ -100,6 +100,29 @@ public final class WayfarerClientConfig {
     public boolean customMapButtonLayout = true;
     public Map<String, MapButtonSlot> mapButtons = defaultMapButtons();
 
+    // --- P1 Per-Region Persistent High-Res Pinning (regionId -> 0|1|2, absent/-1 = inherit) ---
+    public Map<String, Integer> persistentHdRegions = new LinkedHashMap<>();
+
+    public int effectiveRegionPinLod(String regionId, int jsonDefault) {
+        if (this.persistentHdRegions != null && regionId != null && this.persistentHdRegions.containsKey(regionId)) {
+            Integer v = this.persistentHdRegions.get(regionId);
+            return v == null ? -1 : Math.max(-1, Math.min(2, v));
+        }
+        return jsonDefault < 0 ? -1 : Math.min(2, jsonDefault);
+    }
+
+    public void setRegionPinLod(String regionId, int lod) {
+        if (regionId == null || regionId.isBlank()) return;
+        if (this.persistentHdRegions == null) {
+            this.persistentHdRegions = new LinkedHashMap<>();
+        }
+        if (lod < 0) {
+            this.persistentHdRegions.remove(regionId);
+        } else {
+            this.persistentHdRegions.put(regionId, Math.min(2, lod));
+        }
+    }
+
     public static final class MapButtonSlot {
         public boolean visible;
         /** "RIGHT" (bottom-right grid) or "LEFT" (bottom-left grid). */
@@ -139,6 +162,9 @@ public final class WayfarerClientConfig {
     }
 
     public MapButtonSlot buttonSlot(String id) {
+        if (this.persistentHdRegions == null) {
+            this.persistentHdRegions = new LinkedHashMap<>();
+        }
         if (this.mapButtons == null) {
             this.mapButtons = defaultMapButtons();
         }
@@ -173,6 +199,7 @@ public final class WayfarerClientConfig {
                 this.gpuTextureCompression = def.gpuTextureCompression;
                 this.gpuCompressOverviewOnly = def.gpuCompressOverviewOnly;
                 this.autoSafetyGuard = def.autoSafetyGuard;
+                this.persistentHdRegions = new LinkedHashMap<>();
             }
             case 2 -> { // Regions & Cinematic
                 this.regionSystemEnabled = def.regionSystemEnabled;
@@ -250,6 +277,9 @@ public final class WayfarerClientConfig {
         if (this.coordinateDisplayMode == null) this.coordinateDisplayMode = "HIDDEN";
         if (this.codexBookNames == null || this.codexBookNames.isEmpty()) {
             this.codexBookNames = new ArrayList<>(List.of("Wayfarer's Codex", "旅者行记"));
+        }
+        if (this.persistentHdRegions == null) {
+            this.persistentHdRegions = new LinkedHashMap<>();
         }
         if (this.mapButtons == null) {
             this.mapButtons = defaultMapButtons();

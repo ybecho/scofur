@@ -148,6 +148,7 @@ public abstract class MapLevelMixin implements MapLevelBridge {
             this.der$resetRequested = false;
             this.der$prewarmedStore = null;
             this.der$prewarmQueue.clear();
+            AtlasTilePolicy.invalidatePinnedHdCache();
             // Drop existing tile textures so new compression / LOD settings take effect immediately.
             for (MapTile tile : this.tiles.values()) {
                 ((MapTileAccessor) (Object) tile).der$close();
@@ -202,7 +203,21 @@ public abstract class MapLevelMixin implements MapLevelBridge {
                     }
                 }
 
-                // Phase 2: Warm only a tiny 3x3 LOD 0 ring immediately around the player so local view is crisp at spawn.
+                // Phase 2: Warm P1 per-region persistent HD pinned tiles (if configured & explored)
+                net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+                String curDim = mc != null && mc.level != null
+                    ? mc.level.dimension().location().toString()
+                    : "minecraft:overworld";
+                Set<TileKey> hdKeys = AtlasTilePolicy.pinnedHdTileKeys(curDim, this.minY, this.maxY);
+                if (!hdKeys.isEmpty()) {
+                    for (TileKey hk : hdKeys) {
+                        if (AtlasTilePolicy.isAllowedByExploration(hk, this.minY, this.maxY)) {
+                            this.der$prewarmQueue.addLast(hk);
+                        }
+                    }
+                }
+
+                // Phase 3: Warm a tiny 3x3 LOD 0 ring immediately around the player so local view is crisp at spawn.
                 Entity viewer = MapSession.viewer();
                 if (viewer != null) {
                     int centerTu = (int) Math.floor(Projection.u(viewer.getX(), viewer.getZ()) / Projection.TILE_UNITS);

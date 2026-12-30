@@ -120,6 +120,72 @@ public abstract class MapViewportMixin {
         }
     }
 
+    /**
+     * Under Top-Down rendering, a partially-explored LOD 0/1/2 tile has transparent pixels around
+     * the player's walked path, which normally exposes the empty grey canvas because Diorama stops
+     * climbing to parent LODs once any finer tile exists. Drawing the pinned overview base (e.g.
+     * LOD 3) first as an underlay ensures HD exploration seamlessly overlays the overview with
+     * zero grey rectangular cutouts.
+     */
+    @Inject(method = "drawTiles", at = @At("HEAD"))
+    private void wa$drawOverviewBaseUnderlay(
+        GuiGraphics graphics,
+        MapLevel level,
+        MapViewport.View view,
+        MapViewport.View frame,
+        int overlays,
+        boolean claims,
+        boolean serverOverlays,
+        Runnable lit,
+        float night,
+        CallbackInfo ci
+    ) {
+        if (view == null || view.layer() != TileKey.SURFACE || AtlasTilePolicy.forcedLod() >= 0) {
+            return;
+        }
+        int lod = MapViewport.lodFor(level, view);
+        int baseLod = AtlasTilePolicy.overviewBaseLod();
+        if (lod >= baseLod) {
+            return;
+        }
+
+        double units = (double) Projection.TILE_UNITS * (1 << baseLod);
+        double u0 = view.minU();
+        double v0 = view.minV();
+        double u1 = u0 + view.width() / view.zoom();
+        double v1 = v0 + view.height() / view.zoom();
+        int tu0 = (int) Math.floor(u0 / units);
+        int tv0 = (int) Math.floor(v0 / units);
+        int tu1 = (int) Math.floor(u1 / units);
+        int tv1 = (int) Math.floor(v1 / units);
+
+        Sampling sampling = MapViewport.sampling(view);
+        MapCanvas canvas = view.canvas(graphics);
+        float size = (float) (units * view.zoom());
+        Circle circle = view.round() ? Circle.in(view) : null;
+        int tint = Math.round(this.opacity * 255) << 24 | 0xFFFFFF;
+
+        for (int tu = tu0; tu <= tu1; tu++) {
+            for (int tv = tv0; tv <= tv1; tv++) {
+                TileKey key = new TileKey(TileKey.SURFACE, tu, tv, baseLod);
+                MapTile tile = level.standIn(key);
+                if (tile == null || tile.texture() == null) {
+                    continue;
+                }
+                float sx = view.screenX(tu * units);
+                float sy = view.screenY(tv * units);
+                if (circle != null) {
+                    Circle.Quads inside = circle.clip(sx, sy, sx + size, sy + size, 0, 0, 1, 1);
+                    if (inside != null) {
+                        canvas.quad(tile.texture(), sampling, inside.corners(), inside.uvs(), tint);
+                    }
+                } else {
+                    canvas.rect(tile.texture(), sampling, sx, sy, sx + size, sy + size, 0, 0, 1, 1, tint);
+                }
+            }
+        }
+    }
+
     @Inject(method = "drawTiles", at = @At("TAIL"))
     private void der$drawHeatmapOverlay(
         GuiGraphics graphics,

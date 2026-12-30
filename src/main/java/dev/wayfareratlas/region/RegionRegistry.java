@@ -228,7 +228,12 @@ public final class RegionRegistry {
             }
         }
 
-        return new RegionDefinition(id, name, subtitle, dimension, themeRgb, icon, anchor, maskColor, shapes, trigger);
+        int persistentPinLod = -1;
+        if (o.has("persistentPinLod") && o.get("persistentPinLod").isJsonPrimitive()) {
+            persistentPinLod = Math.max(-1, Math.min(2, o.get("persistentPinLod").getAsInt()));
+        }
+
+        return new RegionDefinition(id, name, subtitle, dimension, themeRgb, icon, anchor, maskColor, shapes, trigger, persistentPinLod);
     }
 
     private static RegionDefinition.ShapeSpec parseShape(JsonObject o) {

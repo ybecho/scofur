@@ -1,13 +1,13 @@
 {
-  "beamStartSeconds": 0.55,
-  "ringStartSeconds": 2.65,
-  "worldDurationSeconds": 4.75,
+  "beamStartSeconds": 0.35,
+  "ringStartSeconds": 4.95,
+  "worldDurationSeconds": 6.0,
   "mapDurationSeconds": 3.8,
-  "beamMaxHeight": 140.0,
+  "beamMaxHeight": 160.0,
   "shockwaveMaxRadius": 175.0,
-  "cameraOrbitDegrees": 28.0,
-  "cameraPeakHeight": 28.0,
-  "cameraPullbackRadius": 15.5,
+  "cameraOrbitDegrees": 360.0,
+  "cameraPeakHeight": 22.0,
+  "cameraPullbackRadius": 26.0,
   "goldAccentHex": "#FFE68F",
   "bannerTitleTemplate": "✦ 「{name}」 区域已点亮 ✦"
 }

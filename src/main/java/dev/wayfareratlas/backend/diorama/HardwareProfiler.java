@@ -173,16 +173,18 @@ public final class HardwareProfiler {
 
     public static UsageEstimate estimate(int pinnedMinLod, int streamingCap, boolean compression, boolean overviewOnly) {
         int lod = Math.max(WayfarerClientConfig.MIN_PINNED_LOD, Math.min(WayfarerClientConfig.MAX_PINNED_LOD, pinnedMinLod));
-        int pinnedTiles = FULL_12K_PINNED_TILES[lod];
+        int hdPinned = AtlasTilePolicy.pinnedHdTileCount();
+        int pinnedTiles = FULL_12K_PINNED_TILES[lod] + hdPinned;
 
         boolean activeCompress = compression && (cachedInfo == null || cachedInfo.compressionSupported());
         double pinnedPerTile = activeCompress ? TILE_MB_COMPRESSED : TILE_MB_RAW;
+        double hdPerTile = (activeCompress && !overviewOnly) ? TILE_MB_COMPRESSED : TILE_MB_RAW;
         // Streaming pool mixes LOD 0 and LOD 1..(pinnedMinLod-1)
         double streamingPerTile = activeCompress && !overviewOnly
             ? TILE_MB_COMPRESSED
             : (activeCompress ? (TILE_MB_RAW * 0.70 + TILE_MB_COMPRESSED * 0.30) : TILE_MB_RAW);
 
-        double pinnedMb = pinnedTiles * pinnedPerTile;
+        double pinnedMb = FULL_12K_PINNED_TILES[lod] * pinnedPerTile + hdPinned * hdPerTile;
         double streamingMb = streamingCap * streamingPerTile;
         double totalMb = pinnedMb + streamingMb;
 

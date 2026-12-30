@@ -82,8 +82,9 @@ public class WayfarerConfigScreen extends Screen {
     private boolean srvReroll;
     private boolean canEditServer;
 
-    // Dev tab state
+    // Dev & HD-pin tab state
     private int selectedRegionIdx = 0;
+    private int selectedHdRegionIdx = 0;
     private int prebakeTargetLod = 3;
     private boolean prebakeOverwrite = false;
     private boolean confirmSoftReset = false;
@@ -434,6 +435,72 @@ public class WayfarerConfigScreen extends Screen {
             "自动推荐",
             0x2C966E,
             () -> this.statusBanner = MapBackendRegistry.active().autoTuneHardware()
+        ));
+
+        this.rows.add(new HeaderRow("局部持久化高清区 (P1)"));
+        List<RegionGridIndex.CompiledRegion> hdRegions = currentDimensionRegions();
+        if (!hdRegions.isEmpty()) {
+            this.selectedHdRegionIdx = Math.floorMod(this.selectedHdRegionIdx, hdRegions.size());
+        } else {
+            this.selectedHdRegionIdx = 0;
+        }
+        this.rows.add(new CycleRow(
+            "选择高清区域",
+            "为特定重点区域（如主城/核心区）单独指定持久化高清常驻 LOD，不受普通流式 LRU 淘汰，且受显存安全护栏保护。",
+            () -> {
+                if (hdRegions.isEmpty()) return "无已加载区域";
+                RegionGridIndex.CompiledRegion sel = hdRegions.get(this.selectedHdRegionIdx);
+                String nm = sel.definition().name != null && !sel.definition().name.isBlank()
+                    ? sel.definition().name : sel.definition().id;
+                return nm + " (" + (this.selectedHdRegionIdx + 1) + "/" + hdRegions.size() + ")";
+            },
+            () -> {
+                if (!hdRegions.isEmpty()) {
+                    this.selectedHdRegionIdx = Math.floorMod(this.selectedHdRegionIdx - 1, hdRegions.size());
+                }
+            },
+            () -> {
+                if (!hdRegions.isEmpty()) {
+                    this.selectedHdRegionIdx = (this.selectedHdRegionIdx + 1) % hdRegions.size();
+                }
+            },
+            () -> !hdRegions.isEmpty()
+        ));
+        this.rows.add(new CycleRow(
+            "该区常驻等级",
+            "关闭：跟随全局常驻 LOD；LOD 2/1/0：该区域持久化常驻对应高清等级（进档自动预热，永不被 LRU 淘汰，上限 1200 张防爆显存）。",
+            () -> {
+                if (hdRegions.isEmpty()) return "不可用";
+                RegionGridIndex.CompiledRegion sel = hdRegions.get(this.selectedHdRegionIdx);
+                int cur = cfg.effectiveRegionPinLod(sel.definition().id, sel.definition().persistentPinLod);
+                return switch (cur) {
+                    case 0 -> "常驻 LOD 0";
+                    case 1 -> "常驻 LOD 1";
+                    case 2 -> "常驻 LOD 2";
+                    default -> "跟随全局";
+                };
+            },
+            () -> {
+                if (hdRegions.isEmpty()) return;
+                RegionGridIndex.CompiledRegion sel = hdRegions.get(this.selectedHdRegionIdx);
+                int cur = cfg.effectiveRegionPinLod(sel.definition().id, sel.definition().persistentPinLod);
+                int next = cur <= -1 ? 0 : (cur == 0 ? 1 : (cur == 1 ? 2 : -1));
+                cfg.setRegionPinLod(sel.definition().id, next);
+                WayfarerClientConfig.save();
+                MapBackendRegistry.active().applyCacheSettingsNow();
+                this.statusBanner = sel.definition().name + " 高清常驻: " + (next < 0 ? "跟随全局" : "LOD " + next);
+            },
+            () -> {
+                if (hdRegions.isEmpty()) return;
+                RegionGridIndex.CompiledRegion sel = hdRegions.get(this.selectedHdRegionIdx);
+                int cur = cfg.effectiveRegionPinLod(sel.definition().id, sel.definition().persistentPinLod);
+                int next = cur < 0 ? 2 : (cur == 2 ? 1 : (cur == 1 ? 0 : -1));
+                cfg.setRegionPinLod(sel.definition().id, next);
+                WayfarerClientConfig.save();
+                MapBackendRegistry.active().applyCacheSettingsNow();
+                this.statusBanner = sel.definition().name + " 高清常驻: " + (next < 0 ? "跟随全局" : "LOD " + next);
+            },
+            () -> !hdRegions.isEmpty()
         ));
     }
 

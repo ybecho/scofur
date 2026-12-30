@@ -1,14 +1,16 @@
 # Wayfarer Atlas — Roadmap & TODO
 
-## P1 · 局部区域持久化高清渲染（Per-Region / Local High-Res Pinning）
+## [DONE v1.4.0] P1 · 局部区域持久化高清渲染（Per-Region / Local High-Res Pinning）
 
-- **需求背景**：在保持 12K 全局底图低显存占用（如全局常驻 `LOD 4~11`）的同时，允许对**特定重点区域**（如主城、王都、核心据点或玩家指定的高清区）启用**局部持久化高清渲染（如常驻 `LOD 0` 或 `LOD 1` 不被 LRU 淘汰）**，缩放/拖动回访该区域时零等待、始终清晰。
-- **规划设计**：
+- **已落地实现**：
   1. **配置驱动（地图包 & 玩家自定义）**：
-     - 在 `regions/*.json` 的单个区域支持可选字段 `"persistentPinLod": 0`（或 `1`）；
-     - 同时支持玩家在游戏内或 `client.json` 自定义局部高清持久化区域（矩形/圆形/选定区域 ID）。
-  2. **显存与安全护栏**：
-     - 在 `MapLevelMixin` 的分级淘汰（`der$tieredLruEvict`）与预热（`der$tieredPrewarmAndRefresh`）中，为命中的局部高清瓦片集合增加白名单保护（永不被普通流式 LRU 淘汰）；
-     - 独立计算局部高清瓦片占用的显存，纳入 `HardwareProfiler` 预估面板并受「性能安全自动回退」保护，防止配置过大导致 OOM/爆显存。
-  3. **持久化加载**：
-     - 局部高清瓦片落盘后自动在进档时低优先级异步预热进显存（可配合 DXT5 压缩将单张 LOD 0 从 ~1 MB 降至 ~256 KB）。
+     - `regions/*.json` 的单个区域支持可选字段 `"persistentPinLod": 0` / `1` / `2`（默认 `-1` 跟随全局）；
+     - `client.json` 支持 `persistentHdRegions` 按区域 ID 覆盖持久化高清等级，并可在「显存LOD → 局部持久化高清区 (P1)」界面实时切换。
+  2. **统一中枢与显存安全护栏**：
+     - 由 `AtlasTilePolicy.pinnedHdTileKeys` / `AtlasTilePolicy.isPinned` 统一计算并缓存局部高清瓦片白名单（硬上限 `MAX_PINNED_HD_TILES = 1200` 防止爆显存）；
+     - `HardwareProfiler.estimate` 已将局部高清常驻瓦片纳入实时显存预估与风险分级；
+     - `MapLevelMixin` 在进档预热阶段自动低优先级异步预热已探索的局部高清瓦片，且在 LRU 淘汰时给予永久常驻保护。
+
+## [DONE v1.4.0] 极速高颜值 Chunk-Push 概览预烘焙器（OverviewTileBaker）
+
+- 已将 `OverviewTileBaker` 从像素射线拉区块重写为 **Chunk-Push 按区块推像素 + Z-Buffer**，每个区块严格只读 1 次（单线程堆内存恒定 ~2 MB，零 GC 停顿），并补齐悬崖/建筑侧面色（`looks.side`）、西南太阳方向投射长阴影、山谷 AO、水深透射与线性通透色调映射。

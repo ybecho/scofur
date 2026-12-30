@@ -223,6 +223,8 @@ public final class RegionDefinition {
     public final Integer maskColorRgb;
     public final List<ShapeSpec> shapes;
     public final TriggerSpec trigger;
+    /** Optional per-region persistent high-res pin LOD ({@code -1} = global default, {@code 0..2} = pinned HD). */
+    public final int persistentPinLod;
 
     public RegionDefinition(
         String id,
@@ -236,6 +238,22 @@ public final class RegionDefinition {
         List<ShapeSpec> shapes,
         TriggerSpec trigger
     ) {
+        this(id, name, subtitle, dimension, themeColorRgb, icon, anchor, maskColorRgb, shapes, trigger, -1);
+    }
+
+    public RegionDefinition(
+        String id,
+        String name,
+        String subtitle,
+        String dimension,
+        int themeColorRgb,
+        IconType icon,
+        BlockPos anchor,
+        Integer maskColorRgb,
+        List<ShapeSpec> shapes,
+        TriggerSpec trigger,
+        int persistentPinLod
+    ) {
         this.id = id;
         this.name = name != null && !name.isEmpty() ? name : id;
         this.subtitle = subtitle == null ? "" : subtitle;
@@ -246,6 +264,7 @@ public final class RegionDefinition {
         this.maskColorRgb = maskColorRgb;
         this.shapes = shapes == null ? Collections.emptyList() : Collections.unmodifiableList(shapes);
         this.trigger = trigger;
+        this.persistentPinLod = persistentPinLod < 0 ? -1 : Math.min(2, persistentPinLod);
     }
 
     public int themeArgb(int alpha) {

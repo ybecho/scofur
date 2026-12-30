@@ -39,9 +39,11 @@ public final class UnlockCinematicController {
     }
 
     public static float beamStartSec() { return CinematicThemeConfig.get().beamStartSeconds; }
-    public static final float RING_START_SEC = 2.65F;
-    public static final float WORLD_DURATION_SEC = 4.75F;
+    public static final float RING_START_SEC = 4.95F;
+    public static final float WORLD_DURATION_SEC = 6.00F;
     public static final float MAP_DURATION_SEC = 3.80F;
+    public static final float PULLBACK_END_SEC = 1.45F;
+    public static final float ORBIT_END_SEC = 5.35F;
 
     private static volatile Phase phase = Phase.IDLE;
     private static RegionGridIndex.CompiledRegion activeRegion;
@@ -58,6 +60,9 @@ public final class UnlockCinematicController {
     private static boolean mapSoundPlayed;
     private static boolean mapFramed;
     private static int particleTickCounter;
+    /** Tracks distant unlocked tower IDs that already pulsed/chimed during this 360-degree sweep. */
+    private static final java.util.Map<String, Long> RESONATED_TOWERS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static volatile float oscilloscopeBoost = 0.0F;
 
     private UnlockCinematicController() {}
 
@@ -109,6 +114,8 @@ public final class UnlockCinematicController {
         mapSoundPlayed = false;
         mapFramed = false;
         particleTickCounter = 0;
+        RESONATED_TOWERS.clear();
+        oscilloscopeBoost = 0.0F;
 
         BlockPos chosenAnchor = customAnchor;
         if (chosenAnchor == null) {
@@ -160,6 +167,40 @@ public final class UnlockCinematicController {
         phase = Phase.IDLE;
         activeRegion = null;
         mapFramed = false;
+        RESONATED_TOWERS.clear();
+        oscilloscopeBoost = 0.0F;
+    }
+
+    /** Records a distant tower resonance flash + crystalline chime (once per tower per 360-degree sweep). */
+    public static float queryOrTriggerTowerResonance(String regionId, boolean alignedNow) {
+        long now = System.nanoTime();
+        Long prev = RESONATED_TOWERS.get(regionId);
+        if (prev == null && alignedNow) {
+            RESONATED_TOWERS.put(regionId, now);
+            oscilloscopeBoost = 1.0F;
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null) {
+                mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.AMETHYST_BLOCK_CHIME, 1.32F, 0.72F));
+            }
+            prev = now;
+        }
+        if (prev == null) {
+            return 0.0F;
+        }
+        float elapsed = (now - prev) / 1_000_000_000.0F;
+        if (elapsed >= 1.05F) {
+            return 0.0F;
+        }
+        // Quick attack (0..0.14s) then smooth decay (0.14..1.05s)
+        if (elapsed < 0.14F) {
+            return easeOutCubic(elapsed / 0.14F);
+        }
+        return 1.0F - easeOutCubic((elapsed - 0.14F) / 0.91F);
+    }
+
+    public static float oscilloscopeBoost() {
+        oscilloscopeBoost = Math.max(0.0F, oscilloscopeBoost - 0.018F);
+        return oscilloscopeBoost;
     }
 
     /** Called every client tick to drive sound cues, particles, and phase transitions. */
@@ -214,51 +255,72 @@ public final class UnlockCinematicController {
     }
 
     /**
-     * Computes the smooth orbital crane camera pose centered on the tower coordinate:
-     * frames the tower during ignition, then glides smoothly upward along a gentle 28-degree arc
-     * overlooking the illuminated tower, sky-piercing beam, and expanding shockwave.
+     * Computes the smooth 360-degree tower-axis bird's-eye camera pose:
+     * <ol>
+     *   <li><b>Pullback (0.00..1.45s)</b>: smoothly pulls back from player view onto the high
+     *       bird's-eye orbit circle with focus locked onto the tower's vertical center axis,
+     *       framing the entire tower in the lower-center with sky occupying &le; 2/3 of the screen.</li>
+     *   <li><b>360° Bird's-Eye Orbit (1.45..5.35s)</b>: smoothly rotates a full 360° around the
+     *       tower's vertical center axis while the sky-piercing beam rises and distant unlocked
+     *       towers resonate as the camera faces them.</li>
+     *   <li><b>Settle &amp; Map Transition (5.35..6.00s)</b>: gentle elevation drift before crossfading
+     *       into the fullscreen map cloud-retreat sequence.</li>
+     * </ol>
      *
      * @return {@code double[]{camX, camY, camZ, yaw, pitch}}
      */
     public static double[] computeWorldCameraPose() {
         float t = phaseElapsedSeconds();
+        CinematicThemeConfig theme = CinematicThemeConfig.get();
 
-        // Phase A (0.00..0.60s): gentle focus turn toward the tower
-        float focusEase = easeInOutCubic(Mth.clamp(t / 0.60F, 0.0F, 1.0F));
+        // Phase A (0.00..1.45s): smooth pullback from player view to tower-axis bird's-eye orbit
+        float pullT = Mth.clamp(t / PULLBACK_END_SEC, 0.0F, 1.0F);
+        float pullEase = easeInOutCubic(pullT);
 
-        // Phase B (0.45..3.15s): graceful orbital crane ascent around the tower
-        float climbT = Mth.clamp((t - 0.45F) / 2.70F, 0.0F, 1.0F);
-        float climbEase = easeInOutCubic(climbT);
+        // Phase B (1.45..5.35s): full 360-degree bird's-eye orbit around the tower's vertical axis
+        float orbitDur = Math.max(1.2F, ORBIT_END_SEC - PULLBACK_END_SEC);
+        float orbitT = Mth.clamp((t - PULLBACK_END_SEC) / orbitDur, 0.0F, 1.0F);
+        float orbitEase = easeInOutSine(orbitT);
 
-        // Phase C (3.15..4.75s): subtle high-altitude floating drift while shockwave sweeps out
-        float driftT = Mth.clamp((t - 3.15F) / 1.60F, 0.0F, 1.0F);
-        float driftEase = easeOutCubic(driftT);
+        // Phase C (5.35..end): subtle final rise before opening the map
+        float settleT = Mth.clamp((t - ORBIT_END_SEC) / Math.max(0.25F, theme.worldDurationSeconds - ORBIT_END_SEC), 0.0F, 1.0F);
+        float settleEase = easeOutCubic(settleT);
 
-        double orbitAngle = orbitBaseAngle + Math.toRadians(CinematicThemeConfig.get().cameraOrbitDegrees) * climbEase + Math.toRadians(8.0) * driftEase;
-        double desiredRadius = Mth.lerp(climbEase, 5.5, CinematicThemeConfig.get().cameraPullbackRadius) + driftEase * 3.5;
-        double desiredHeight = Mth.lerp(climbEase, 2.2, CinematicThemeConfig.get().cameraPeakHeight) + driftEase * 7.0;
+        double orbitRad = Math.toRadians(360.0) * orbitEase;
+        double orbitAngle = orbitBaseAngle + orbitRad;
 
-        double craneX = worldAnchor.x + Math.cos(orbitAngle) * desiredRadius;
-        double craneZ = worldAnchor.z + Math.sin(orbitAngle) * desiredRadius;
-        double craneY = worldAnchor.y + desiredHeight;
+        double targetRadius = Math.max(20.0, theme.cameraPullbackRadius);
+        double targetHeight = Math.max(18.0, theme.cameraPeakHeight);
+        double radius = targetRadius + settleEase * 2.5;
+        double height = targetHeight + settleEase * 3.5;
 
-        double cx = Mth.lerp(climbEase, startCamPos.x, craneX);
-        double cy = Mth.lerp(climbEase, startCamPos.y, craneY);
-        double cz = Mth.lerp(climbEase, startCamPos.z, craneZ);
+        double orbitX = worldAnchor.x + Math.cos(orbitAngle) * radius;
+        double orbitZ = worldAnchor.z + Math.sin(orbitAngle) * radius;
+        double orbitY = worldAnchor.y + height;
 
-        // Look target climbs gently up the illuminated tower shaft, then tilts down to watch shockwave
-        double lookYOffset = Mth.lerp(climbEase, 2.2, 4.5) - driftEase * 2.5;
+        double cx = Mth.lerp(pullEase, startCamPos.x, orbitX);
+        double cy = Mth.lerp(pullEase, startCamPos.y, orbitY);
+        double cz = Mth.lerp(pullEase, startCamPos.z, orbitZ);
+
+        // Focus strictly on the tower's vertical center axis so:
+        // - entire tower sits dead-center in the lower half of the screen
+        // - camera pitches gently downward (~11-13 deg), keeping sky strictly <= 2/3 of viewport!
+        double axisFocusY = worldAnchor.y + Math.max(11.0, targetHeight * 0.72);
         double dx = worldAnchor.x - cx;
-        double dy = (worldAnchor.y + lookYOffset) - cy;
+        double dy = axisFocusY - cy;
         double dz = worldAnchor.z - cz;
         double horiz = Math.max(0.001, Math.hypot(dx, dz));
         float desiredYaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
-        float desiredPitch = (float) (-Math.toDegrees(Math.atan2(dy, horiz)));
+        float desiredPitch = Mth.clamp((float) (-Math.toDegrees(Math.atan2(dy, horiz))), 6.0F, 24.0F);
 
-        float blendOrient = Math.max(focusEase, climbEase);
-        float yaw = lerpAngle(startYaw, desiredYaw, blendOrient);
-        float pitch = Mth.lerp(blendOrient, startPitch, Mth.clamp(desiredPitch, -82.0F, 76.0F));
+        float orientBlend = easeOutCubic(Mth.clamp(t / 0.85F, 0.0F, 1.0F));
+        float yaw = lerpAngle(startYaw, desiredYaw, orientBlend);
+        float pitch = Mth.lerp(orientBlend, startPitch, desiredPitch);
         return new double[] {cx, cy, cz, yaw, pitch};
+    }
+
+    public static float easeInOutSine(float t) {
+        return (float) (-(Math.cos(Math.PI * t) - 1.0) * 0.5);
     }
 
     /** Dynamic cinematic FOV multiplier for breathing depth feel (100% shader & Sodium compatible). */

@@ -18,16 +18,16 @@ public final class CinematicThemeConfig {
 
     private static volatile CinematicThemeConfig active = new CinematicThemeConfig();
 
-    public float beamStartSeconds = 0.55F;
-    public float ringStartSeconds = 2.65F;
-    public float worldDurationSeconds = 4.75F;
+    public float beamStartSeconds = 0.35F;
+    public float ringStartSeconds = 4.95F;
+    public float worldDurationSeconds = 6.00F;
     public float mapDurationSeconds = 3.80F;
 
-    public float beamMaxHeight = 140.0F;
+    public float beamMaxHeight = 160.0F;
     public float shockwaveMaxRadius = 175.0F;
-    public float cameraOrbitDegrees = 28.0F;
-    public float cameraPeakHeight = 28.0F;
-    public float cameraPullbackRadius = 15.5F;
+    public float cameraOrbitDegrees = 360.0F;
+    public float cameraPeakHeight = 22.0F;
+    public float cameraPullbackRadius = 26.0F;
 
     public String goldAccentHex = "#FFE68F";
     /** Banner title template; {@code {name}} is replaced by the unlocked region's display name. */

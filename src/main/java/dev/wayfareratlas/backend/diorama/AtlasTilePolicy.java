@@ -3,8 +3,14 @@ package dev.wayfareratlas.backend.diorama;
 import dev.diorama.Facing;
 import dev.diorama.Projection;
 import dev.diorama.bake.TileKey;
+import dev.wayfareratlas.api.ExploreEvents;
 import dev.wayfareratlas.config.WayfarerClientConfig;
 import dev.wayfareratlas.region.ExploredChunkStore;
+import dev.wayfareratlas.region.RegionGridIndex;
+import dev.wayfareratlas.region.RegionRegistry;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 import net.minecraft.util.Mth;
 
 /**
@@ -18,8 +24,72 @@ import net.minecraft.util.Mth;
 public final class AtlasTilePolicy {
     /** Default Top-Down overview base LOD for fast region unlocks and silent pre-baking. */
     public static final int DEFAULT_OVERVIEW_LOD = 3;
+    /** Hard VRAM safety ceiling on total per-region persistent HD pinned tiles. */
+    public static final int MAX_PINNED_HD_TILES = 1200;
+
+    private static volatile Set<TileKey> pinnedHdKeys = Set.of();
+    private static volatile String pinnedHdDimension = "";
+    private static volatile boolean pinnedHdDirty = true;
+
+    static {
+        ExploreEvents.onRegionsReloaded(AtlasTilePolicy::invalidatePinnedHdCache);
+    }
 
     private AtlasTilePolicy() {}
+
+    public static void invalidatePinnedHdCache() {
+        pinnedHdDirty = true;
+    }
+
+    /** Returns the number of currently pinned local high-res (LOD 0..2) tiles for VRAM accounting. */
+    public static int pinnedHdTileCount() {
+        return pinnedHdKeys.size();
+    }
+
+    /**
+     * Rebuilds (if dirty) and returns the set of locally pinned high-res {@link TileKey}s for
+     * regions configured with {@code persistentPinLod} (in JSON or {@code client.json}), capped
+     * safely by {@link #MAX_PINNED_HD_TILES}.
+     */
+    public static Set<TileKey> pinnedHdTileKeys(String dimension, int minY, int maxY) {
+        if (dimension == null) {
+            return Set.of();
+        }
+        if (!pinnedHdDirty && dimension.equals(pinnedHdDimension)) {
+            return pinnedHdKeys;
+        }
+        WayfarerClientConfig cfg = WayfarerClientConfig.get();
+        RegionGridIndex index = RegionRegistry.indexFor(dimension);
+        if (index.isEmpty()) {
+            pinnedHdDimension = dimension;
+            pinnedHdKeys = Set.of();
+            pinnedHdDirty = false;
+            return pinnedHdKeys;
+        }
+        int globalPin = cfg.pinnedMinLod;
+        Set<TileKey> next = new HashSet<>();
+        for (RegionGridIndex.CompiledRegion region : index.regions()) {
+            int pinLod = cfg.effectiveRegionPinLod(region.definition().id, region.definition().persistentPinLod);
+            if (pinLod < 0 || pinLod >= globalPin) {
+                continue;
+            }
+            for (int lod = globalPin - 1; lod >= pinLod; lod--) {
+                for (TileKey k : PrebakedTileMerger.tileKeysForRegionAtLod(region, minY, maxY, lod)) {
+                    if (next.size() >= MAX_PINNED_HD_TILES) {
+                        break;
+                    }
+                    next.add(k);
+                }
+                if (next.size() >= MAX_PINNED_HD_TILES) {
+                    break;
+                }
+            }
+        }
+        pinnedHdDimension = dimension;
+        pinnedHdKeys = Collections.unmodifiableSet(next);
+        pinnedHdDirty = false;
+        return pinnedHdKeys;
+    }
 
     /**
      * Returns the effective forced LOD ({@code 0..11}) if dev single-LOD isolation is active,
@@ -59,7 +129,7 @@ public final class AtlasTilePolicy {
         if (f >= 0) {
             return key.lod() == f;
         }
-        return key.lod() >= WayfarerClientConfig.get().pinnedMinLod;
+        return key.lod() >= WayfarerClientConfig.get().pinnedMinLod || pinnedHdKeys.contains(key);
     }
 
     /** Whether {@code key} is permitted to load or stand-in under current dev LOD lock. */
