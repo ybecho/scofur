@@ -239,7 +239,7 @@ public final class OverviewTileBaker {
         if (tintKind == Looks.TINT_OWN) {
             tintRgb = looks.constantTint[lid];
         } else {
-            Holder<Biome> bh = chunk.knownBiome(lx, y, lz);
+            Holder<Biome> bh = chunk.noiseBiome(bx >> 2, y >> 2, bz >> 2);
             if (bh != null && bh.isBound()) {
                 Biome biome = bh.value();
                 tintRgb = switch (tintKind) {
