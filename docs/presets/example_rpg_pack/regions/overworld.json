@@ -1230,7 +1230,7 @@
     },
     {
       "id": "hellcrags",
-      "name": "地狱峭壁",
+      "name": "地狱熔崖",
       "subtitle": "Hellcrags · 西部大区",
       "color": "#C47D70",
       "icon": "tower",
@@ -1987,7 +1987,7 @@
     },
     {
       "id": "north_tharxax",
-      "name": "北塔克萨斯平原",
+      "name": "北塔克萨斯",
       "subtitle": "North Tharxax · 西部大区",
       "color": "#44D259",
       "icon": "tower",
@@ -2092,7 +2092,7 @@
     },
     {
       "id": "south_tharxax",
-      "name": "南塔克萨斯平原",
+      "name": "南塔克萨斯",
       "subtitle": "South Tharxax · 西部大区",
       "color": "#7DDA4E",
       "icon": "tower",
@@ -2868,7 +2868,7 @@
     },
     {
       "id": "faehrcyle",
-      "name": "费尔赛尔",
+      "name": "法赛奥",
       "subtitle": "Faehrcyle · 东部大区",
       "color": "#B8F0FF",
       "icon": "tower",
@@ -3149,7 +3149,7 @@
     },
     {
       "id": "frozen_bite",
-      "name": "冰封之噬",
+      "name": "霜噬冰原",
       "subtitle": "Frozen Bite · 东部大区",
       "color": "#70DEFF",
       "icon": "tower",
@@ -3668,7 +3668,7 @@
     },
     {
       "id": "north_heartwood",
-      "name": "心木森林（北部）",
+      "name": "北心木森林",
       "subtitle": "North Heartwood · 东部大区",
       "color": "#2F9618",
       "icon": "tower",
@@ -3982,7 +3982,7 @@
     },
     {
       "id": "south_heartwood",
-      "name": "心木森林（南部）",
+      "name": "南心木森林",
       "subtitle": "South Heartwood · 东部大区",
       "color": "#FFC229",
       "icon": "tower",
@@ -4472,7 +4472,7 @@
     },
     {
       "id": "verdant_labyrinth",
-      "name": "翠绿迷宫",
+      "name": "翡翠迷宫",
       "subtitle": "Verdant Labyrinth · 东部大区",
       "color": "#4B9E7E",
       "icon": "obelisk",

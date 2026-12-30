@@ -8,6 +8,7 @@
     "MapTileAccessor",
     "MapTextureMixin",
     "GlIdTextureMixin",
+    "TileStoreMixin",
     "MapLevelMixin",
     "MapSessionMixin",
     "MapViewportMixin",

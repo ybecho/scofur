@@ -1,6 +1,7 @@
 package dev.wayfareratlas.codex;
 
 import com.google.gson.Gson;
+import dev.wayfareratlas.util.MapPackLoader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -242,13 +243,12 @@ public final class CatalogLoader {
         return FabricLoader.getInstance().getConfigDir().resolve("wayfarer_atlas").resolve("codex");
     }
 
+    private static volatile Path lastCatalogWorldDir;
+
     public static void loadAll(Path worldSaveDir) {
+        lastCatalogWorldDir = worldSaveDir;
+        MapPackLoader.ensurePacksDirectory();
         Path globalDir = getExternalDir();
-        try {
-            Files.createDirectories(globalDir);
-        } catch (Exception e) {
-            LOGGER.error("Failed to create {}", globalDir, e);
-        }
         Path worldDir = worldSaveDir != null ? worldSaveDir.resolve("wayfarer_atlas").resolve("codex") : null;
 
         loadLoreIndex(globalDir, worldDir);
@@ -267,15 +267,9 @@ public final class CatalogLoader {
     }
 
     private static Reader openCatalogReader(Path globalDir, Path worldDir, String fileName) throws IOException {
-        if (worldDir != null) {
-            Path worldFile = worldDir.resolve(fileName);
-            if (Files.isRegularFile(worldFile)) {
-                return Files.newBufferedReader(worldFile, StandardCharsets.UTF_8);
-            }
-        }
-        Path ext = globalDir.resolve(fileName);
-        if (Files.isRegularFile(ext)) {
-            return Files.newBufferedReader(ext, StandardCharsets.UTF_8);
+        MapPackLoader.PackEntry entry = MapPackLoader.findFile(lastCatalogWorldDir, "codex/" + fileName);
+        if (entry != null) {
+            return new InputStreamReader(new ByteArrayInputStream(entry.bytes()), StandardCharsets.UTF_8);
         }
         InputStream in = CatalogLoader.class.getResourceAsStream("/data/wayfarer_atlas/templates/" + fileName);
         return in != null ? new InputStreamReader(in, StandardCharsets.UTF_8) : null;

@@ -5,9 +5,9 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.wayfareratlas.api.ExploreEvents;
+import dev.wayfareratlas.util.MapPackLoader;
 import java.awt.image.BufferedImage;
-import java.io.IOException;
-import java.nio.file.Files;
+import java.io.ByteArrayInputStream;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -15,7 +15,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Stream;
 import javax.imageio.ImageIO;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.core.BlockPos;
@@ -51,18 +50,14 @@ public final class RegionRegistry {
         Map<String, RegionGridIndex.WorldBounds> perDimBounds = new HashMap<>();
         Map<String, Double> perDimFeather = new HashMap<>();
 
-        Path globalDir = globalRegionsDir();
-        try {
-            Files.createDirectories(globalDir);
-        } catch (IOException ignored) {
+        List<MapPackLoader.PackEntry> entries = MapPackLoader.listFiles(worldSaveDir, "regions", ".json");
+        for (MapPackLoader.PackEntry entry : entries) {
+            parseEntry(worldSaveDir, entry, perDimDefs, perDimMasks, perDimBounds, perDimFeather);
         }
-        loadFolder(globalDir, perDimDefs, perDimMasks, perDimBounds, perDimFeather);
 
-        if (worldSaveDir != null) {
-            Path worldRegions = worldSaveDir.resolve("wayfarer_atlas").resolve("regions");
-            if (Files.isDirectory(worldRegions)) {
-                loadFolder(worldRegions, perDimDefs, perDimMasks, perDimBounds, perDimFeather);
-            }
+        List<String> zipPacks = MapPackLoader.discoverZipPackNames(worldSaveDir);
+        if (!zipPacks.isEmpty()) {
+            LOGGER.info("[Wayfarer Atlas] Active zip map packs: {}", zipPacks);
         }
 
         Map<String, RegionGridIndex> compiled = new HashMap<>();
@@ -104,44 +99,19 @@ public final class RegionRegistry {
         return indices;
     }
 
-    private static void loadFolder(
-        Path dir,
-        Map<String, Map<String, RegionDefinition>> perDimDefs,
-        Map<String, List<RegionGridIndex.MaskGrid>> perDimMasks,
-        Map<String, RegionGridIndex.WorldBounds> perDimBounds,
-        Map<String, Double> perDimFeather
-    ) {
-        if (!Files.isDirectory(dir)) {
-            return;
-        }
-        List<Path> files = new ArrayList<>();
-        try (Stream<Path> s = Files.list(dir)) {
-            s.filter(p -> Files.isRegularFile(p) && p.getFileName().toString().endsWith(".json"))
-                .sorted()
-                .forEach(files::add);
-        } catch (IOException e) {
-            LOGGER.warn("Failed to list region config directory {}", dir, e);
-            return;
-        }
-
-        for (Path file : files) {
-            parseFile(file, perDimDefs, perDimMasks, perDimBounds, perDimFeather);
-        }
-    }
-
-    private static void parseFile(
-        Path file,
+    private static void parseEntry(
+        Path worldSaveDir,
+        MapPackLoader.PackEntry entry,
         Map<String, Map<String, RegionDefinition>> perDimDefs,
         Map<String, List<RegionGridIndex.MaskGrid>> perDimMasks,
         Map<String, RegionGridIndex.WorldBounds> perDimBounds,
         Map<String, Double> perDimFeather
     ) {
         try {
-            String raw = Files.readString(file);
-            JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
+            JsonObject root = JsonParser.parseString(entry.utf8()).getAsJsonObject();
             int schema = root.has("schemaVersion") ? root.get("schemaVersion").getAsInt() : 1;
             if (schema > SUPPORTED_SCHEMA) {
-                LOGGER.warn("Skipping {} with unsupported schemaVersion={}", file, schema);
+                LOGGER.warn("Skipping {} with unsupported schemaVersion={}", entry.sourceLabel(), schema);
                 return;
             }
             String dimension = root.has("dimension") ? root.get("dimension").getAsString() : "minecraft:overworld";
@@ -166,10 +136,11 @@ public final class RegionRegistry {
             if (root.has("grid") && root.get("grid").isJsonObject()) {
                 JsonObject grid = root.getAsJsonObject("grid");
                 if (grid.has("maskImage")) {
-                    Path imgPath = file.getParent().resolve(grid.get("maskImage").getAsString());
-                    if (Files.isRegularFile(imgPath)) {
+                    String maskName = grid.get("maskImage").getAsString();
+                    MapPackLoader.PackEntry imgEntry = MapPackLoader.findFile(worldSaveDir, "regions/" + maskName);
+                    if (imgEntry != null) {
                         try {
-                            BufferedImage img = ImageIO.read(imgPath.toFile());
+                            BufferedImage img = ImageIO.read(new ByteArrayInputStream(imgEntry.bytes()));
                             if (img != null) {
                                 int ox = grid.has("originBlockX") ? grid.get("originBlockX").getAsInt() : 0;
                                 int oz = grid.has("originBlockZ") ? grid.get("originBlockZ").getAsInt() : 0;
@@ -178,10 +149,10 @@ public final class RegionRegistry {
                                     .add(new RegionGridIndex.MaskGrid(img, ox, oz, Math.max(1, bpp)));
                             }
                         } catch (Throwable imgErr) {
-                            LOGGER.warn("Skipping PNG mask {} (headless JRE or decode failure): {}", imgPath, imgErr.getMessage());
+                            LOGGER.warn("Skipping PNG mask {} (headless JRE or decode failure): {}", imgEntry.sourceLabel(), imgErr.getMessage());
                         }
                     } else {
-                        LOGGER.warn("Region mask image {} referenced by {} not found", imgPath, file);
+                        LOGGER.warn("Region mask image {} referenced by {} not found", maskName, entry.sourceLabel());
                     }
                 }
             }
@@ -200,7 +171,7 @@ public final class RegionRegistry {
                 }
             }
         } catch (Exception e) {
-            LOGGER.error("Failed to parse region config file {}", file, e);
+            LOGGER.error("Failed to parse region config file {}", entry.sourceLabel(), e);
         }
     }
 

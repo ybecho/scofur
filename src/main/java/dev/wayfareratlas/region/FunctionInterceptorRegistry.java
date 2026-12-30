@@ -8,6 +8,7 @@ import dev.wayfareratlas.api.ExploreEvents;
 import dev.wayfareratlas.config.WayfarerClientConfig;
 import dev.wayfareratlas.config.WayfarerServerConfig;
 import dev.wayfareratlas.net.ServerRegionManager;
+import dev.wayfareratlas.util.MapPackLoader;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import java.io.IOException;
@@ -108,38 +109,16 @@ public final class FunctionInterceptorRegistry {
 
     public static void reload(Path worldSaveDir) {
         List<InterceptorRule> loaded = new ArrayList<>();
-        Path gDir = globalDir();
-        try {
-            Files.createDirectories(gDir);
-        } catch (IOException ignored) {
-        }
-        loadFolder(gDir, loaded);
-        if (worldSaveDir != null) {
-            Path wDir = worldSaveDir.resolve("wayfarer_atlas").resolve("interceptors");
-            if (Files.isDirectory(wDir)) {
-                loadFolder(wDir, loaded);
-            }
+        for (MapPackLoader.PackEntry entry : MapPackLoader.listFiles(worldSaveDir, "interceptors", ".json")) {
+            parseEntry(entry, loaded);
         }
         rules = Collections.unmodifiableList(loaded);
         LOGGER.info("[Wayfarer Atlas] Loaded {} declarative function interceptor rules", loaded.size());
     }
 
-    private static void loadFolder(Path dir, List<InterceptorRule> out) {
-        if (!Files.isDirectory(dir)) {
-            return;
-        }
-        try (Stream<Path> s = Files.list(dir)) {
-            s.filter(p -> Files.isRegularFile(p) && p.getFileName().toString().endsWith(".json"))
-                .sorted()
-                .forEach(p -> parseFile(p, out));
-        } catch (IOException e) {
-            LOGGER.warn("Failed to list interceptor dir {}", dir, e);
-        }
-    }
-
-    private static void parseFile(Path file, List<InterceptorRule> out) {
+    private static void parseEntry(MapPackLoader.PackEntry entry, List<InterceptorRule> out) {
         try {
-            JsonObject root = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+            JsonObject root = JsonParser.parseString(entry.utf8()).getAsJsonObject();
             if (!root.has("interceptors") || !root.get("interceptors").isJsonArray()) {
                 return;
             }
@@ -152,7 +131,7 @@ public final class FunctionInterceptorRegistry {
                 }
             }
         } catch (Exception e) {
-            LOGGER.error("Failed to parse interceptor file {}", file, e);
+            LOGGER.error("Failed to parse interceptor file {}", entry.sourceLabel(), e);
         }
     }
 

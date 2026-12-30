@@ -8,14 +8,12 @@ import dev.wayfareratlas.legend.MapLayerConfig;
 import dev.wayfareratlas.region.RegionCondition;
 import dev.wayfareratlas.region.RegionDefinition;
 import dev.wayfareratlas.region.TriggerExpressionEngine;
-import java.io.IOException;
-import java.nio.file.Files;
+import dev.wayfareratlas.util.MapPackLoader;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Stream;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import org.slf4j.Logger;
@@ -53,17 +51,8 @@ public final class JsonPinRegistry implements MapPinProvider {
 
     public static void reload(Path worldSaveDir) {
         Map<String, List<RawPin>> next = new HashMap<>();
-        Path gDir = globalDir();
-        try {
-            Files.createDirectories(gDir);
-        } catch (IOException ignored) {
-        }
-        loadFolder(gDir, next);
-        if (worldSaveDir != null) {
-            Path wDir = worldSaveDir.resolve("wayfarer_atlas").resolve("pins");
-            if (Files.isDirectory(wDir)) {
-                loadFolder(wDir, next);
-            }
+        for (MapPackLoader.PackEntry entry : MapPackLoader.listFiles(worldSaveDir, "pins", ".json")) {
+            parseEntry(entry, next);
         }
         byLayer = next;
         int total = next.values().stream().mapToInt(List::size).sum();
@@ -72,26 +61,15 @@ public final class JsonPinRegistry implements MapPinProvider {
         }
     }
 
-    private static void loadFolder(Path dir, Map<String, List<RawPin>> out) {
-        if (!Files.isDirectory(dir)) return;
-        try (Stream<Path> s = Files.list(dir)) {
-            s.filter(p -> Files.isRegularFile(p) && p.getFileName().toString().endsWith(".json"))
-                .sorted()
-                .forEach(p -> parseFile(p, out));
-        } catch (IOException e) {
-            LOGGER.warn("Failed to list pins dir {}", dir, e);
-        }
-    }
-
-    private static void parseFile(Path file, Map<String, List<RawPin>> out) {
+    private static void parseEntry(MapPackLoader.PackEntry entry, Map<String, List<RawPin>> out) {
         try {
-            JsonObject root = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+            JsonObject root = JsonParser.parseString(entry.utf8()).getAsJsonObject();
             String defaultDim = root.has("dimension") ? root.get("dimension").getAsString() : "minecraft:overworld";
             String folderId = root.has("folderId") ? root.get("folderId").getAsString() : "custom_pins";
             String folderName = root.has("folderName") ? root.get("folderName").getAsString() : "自定义地图标点";
             int folderColor = parseRgb(root.has("folderColor") ? root.get("folderColor").getAsString() : null, 0x4FE3C1);
 
-            String layerId = root.has("layerId") ? root.get("layerId").getAsString() : ("json_pins_" + file.getFileName().toString().replace(".json", ""));
+            String layerId = root.has("layerId") ? root.get("layerId").getAsString() : ("json_pins_" + entry.fileName().replace(".json", ""));
             String layerName = root.has("layerName") ? root.get("layerName").getAsString() : layerId;
             String defaultIcon = root.has("icon") ? root.get("icon").getAsString() : "star";
             int zOrder = root.has("zOrder") ? root.get("zOrder").getAsInt() : 75;
@@ -129,7 +107,7 @@ public final class JsonPinRegistry implements MapPinProvider {
                 list.add(new RawPin(dim, pin, expr));
             }
         } catch (Exception e) {
-            LOGGER.error("Failed to parse pins file {}", file, e);
+            LOGGER.error("Failed to parse pins file {}", entry.sourceLabel(), e);
         }
     }
 

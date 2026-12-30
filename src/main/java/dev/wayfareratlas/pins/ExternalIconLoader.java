@@ -1,14 +1,14 @@
 package dev.wayfareratlas.pins;
 
 import com.mojang.blaze3d.platform.NativeImage;
-import java.io.IOException;
+import dev.wayfareratlas.util.MapPackLoader;
+import java.io.ByteArrayInputStream;
 import java.io.InputStream;
-import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.stream.Stream;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
@@ -17,11 +17,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Dynamic runtime loader for custom RPG map-pack PNG icons placed in
- * {@code config/wayfarer_atlas/icons/*.png} or {@code <world>/wayfarer_atlas/icons/*.png}.
- *
- * <p>Allows swapping or adding map emblem artwork without rebuilding the mod JAR or creating
- * a Minecraft resource pack.
+ * Dynamic runtime loader for custom RPG map-pack PNG icons from zip map packs or loose folders
+ * ({@code icons/*.png}).
  */
 public final class ExternalIconLoader {
     private static final Logger LOGGER = LoggerFactory.getLogger("wayfarer-atlas");
@@ -48,17 +45,9 @@ public final class ExternalIconLoader {
             return;
         }
         Runnable task = () -> {
-            Path gDir = globalDir();
-            try {
-                Files.createDirectories(gDir);
-            } catch (IOException ignored) {
-            }
-            loadFolder(mc, gDir);
-            if (worldSaveDir != null) {
-                Path wDir = worldSaveDir.resolve("wayfarer_atlas").resolve("icons");
-                if (Files.isDirectory(wDir)) {
-                    loadFolder(mc, wDir);
-                }
+            List<MapPackLoader.PackEntry> entries = MapPackLoader.listFiles(worldSaveDir, "icons", ".png");
+            for (MapPackLoader.PackEntry entry : entries) {
+                registerPng(mc, entry);
             }
         };
         if (mc.isSameThread()) {
@@ -68,29 +57,19 @@ public final class ExternalIconLoader {
         }
     }
 
-    private static void loadFolder(Minecraft mc, Path dir) {
-        if (!Files.isDirectory(dir)) return;
-        try (Stream<Path> s = Files.list(dir)) {
-            s.filter(p -> Files.isRegularFile(p) && p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".png"))
-                .sorted()
-                .forEach(p -> registerPng(mc, p));
-        } catch (IOException e) {
-            LOGGER.warn("Failed to list external icons directory {}", dir, e);
-        }
-    }
-
-    private static void registerPng(Minecraft mc, Path pngPath) {
-        String fname = pngPath.getFileName().toString();
+    private static void registerPng(Minecraft mc, MapPackLoader.PackEntry entry) {
+        String fname = entry.fileName();
+        if (fname.length() <= 4) return;
         String key = fname.substring(0, fname.length() - 4).toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_.-]", "_");
         if (key.isEmpty()) return;
-        try (InputStream in = Files.newInputStream(pngPath)) {
+        try (InputStream in = new ByteArrayInputStream(entry.bytes())) {
             NativeImage img = NativeImage.read(in);
             DynamicTexture tex = new DynamicTexture(img);
             ResourceLocation id = new ResourceLocation("wayfarer_atlas", "external_icon/" + key);
             mc.getTextureManager().register(id, tex);
             LOADED.put(key, id);
         } catch (Throwable t) {
-            LOGGER.warn("Failed to load external icon {}: {}", pngPath, t.getMessage());
+            LOGGER.warn("Failed to load external icon {}: {}", entry.sourceLabel(), t.getMessage());
         }
     }
 }

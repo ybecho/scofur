@@ -125,6 +125,7 @@ public final class SilentPrebakeManager {
     private volatile boolean batchRunning = false;
     private volatile boolean batchPaused = false;
     private volatile boolean batchCancelled = false;
+    private volatile boolean batchOverwrite = false;
     private volatile long batchStartMs = 0L;
     private volatile String batchStatusMessage = "空闲 · 可一键预烘焙任意 LOD 到隐藏缓存池";
 
@@ -289,11 +290,17 @@ public final class SilentPrebakeManager {
         );
     }
 
+    public boolean startBatchLodPrebake(int targetLod) {
+        return this.startBatchLodPrebake(targetLod, false);
+    }
+
     /**
      * Starts a multi-threaded one-click prebake of all regions at {@code targetLod} into the hidden
      * {@code prebaked/} TileStore (and automatically rebuilds parent overview levels {@code targetLod+1..11}).
+     * When {@code overwriteExisting} is true, previously cached tiles at {@code targetLod..11} are
+     * cleanly cleared and re-baked from scratch.
      */
-    public boolean startBatchLodPrebake(int targetLod) {
+    public boolean startBatchLodPrebake(int targetLod, boolean overwriteExisting) {
         if (this.stopLatch.getCount() == 0) {
             return false;
         }
@@ -309,6 +316,7 @@ public final class SilentPrebakeManager {
 
         int lod = Math.max(0, Math.min(6, targetLod));
         this.batchTargetLod = lod;
+        this.batchOverwrite = overwriteExisting;
         this.batchPaused = false;
         this.batchCancelled = false;
         this.batchQueue.clear();
@@ -318,10 +326,20 @@ public final class SilentPrebakeManager {
         this.batchSkippedExisting = 0;
         this.batchStartMs = System.currentTimeMillis();
         this.batchRunning = true;
-        this.batchStatusMessage = "正在扫描所有区域的 LOD " + lod + " 瓦片范围…";
+        this.batchStatusMessage = overwriteExisting
+            ? "正在清理旧 LOD " + lod + " 缓存并扫描全区瓦片…"
+            : "正在扫描所有区域的 LOD " + lod + " 瓦片范围…";
 
         this.catchUpPool.execute(() -> {
             try {
+                if (overwriteExisting) {
+                    this.deletePrebakedLodRange(lod);
+                    this.batchBakedKeys.removeIf(k -> k.lod() >= lod);
+                    if (lod == 0) {
+                        this.bakedKeys.clear();
+                        this.progressDirty = true;
+                    }
+                }
                 int minY = this.map.minY();
                 int maxY = this.map.maxY();
                 Set<TileKey> allKeys = new HashSet<>();
@@ -334,12 +352,12 @@ public final class SilentPrebakeManager {
                     return;
                 }
 
-                Set<TileKey> alreadyOnDisk = this.prebakedStore.saved(lod);
+                Set<TileKey> alreadyOnDisk = overwriteExisting ? Set.of() : this.prebakedStore.saved(lod);
                 this.batchBakedKeys.addAll(alreadyOnDisk);
                 List<TileKey> todo = new ArrayList<>(allKeys.size());
                 int skipped = 0;
                 for (TileKey k : allKeys) {
-                    if (alreadyOnDisk.contains(k) || (lod == 0 && this.bakedKeys.contains(k))) {
+                    if (!overwriteExisting && (alreadyOnDisk.contains(k) || (lod == 0 && this.bakedKeys.contains(k)))) {
                         skipped++;
                     } else {
                         todo.add(k);
@@ -446,7 +464,7 @@ public final class SilentPrebakeManager {
                     }
                     continue;
                 }
-                TileImage img = this.bakeSingleTileImage(next, looks);
+                TileImage img = this.bakeSingleTileImage(next, looks, this.batchOverwrite);
                 if (img != null) {
                     this.batchBakedKeys.add(next);
                     if (next.lod() == 0) {
@@ -813,19 +831,27 @@ public final class SilentPrebakeManager {
     }
 
     private TileImage bakeSingleTileImage(TileKey key, BlockLooks looks) {
+        return this.bakeSingleTileImage(key, looks, false);
+    }
+
+    private TileImage bakeSingleTileImage(TileKey key, BlockLooks looks, boolean overwrite) {
         try {
             Facing facing = Projection.facing();
             ChunkSource source = new TurnedSource(this.chunkSource, facing);
-            TileStore.Saved existing = this.prebakedStore.readSaved(key);
+            TileStore.Saved existing = overwrite ? null : this.prebakedStore.readSaved(key);
             int[] savedPixels = existing == null ? null : existing.pixels();
             byte[] savedLight = existing == null ? null : existing.blockLight();
             int[] savedSpots = existing == null ? null : existing.spots();
 
-            TileImage img = TileBaker.bake(
-                key, source, looks, null, this.map.fogOfWar(),
-                savedPixels, savedLight, key.lod() == 0 ? savedSpots : null, null
-            );
-            if (key.lod() == 0) {
+            TileImage img;
+            if (key.lod() > 0) {
+                // Multi-scale oblique overview baker (exact key.units()/512 step, zero misalignment!)
+                img = OverviewTileBaker.bake(key, source, looks, savedPixels);
+            } else {
+                img = TileBaker.bake(
+                    key, source, looks, null, this.map.fogOfWar(),
+                    savedPixels, savedLight, savedSpots, null
+                );
                 int[] spots = TileSpots.pick(img, source, looks, this.map.fogOfWar(), savedSpots);
                 img = img.withSpots(spots);
             }
@@ -836,6 +862,22 @@ public final class SilentPrebakeManager {
         } catch (Throwable t) {
             LOGGER.warn("[Wayfarer Atlas] Pre-bake failed for tile {}: {}", key, t.toString());
             return null;
+        }
+    }
+
+    private void deletePrebakedLodRange(int fromLod) {
+        for (int l = fromLod; l <= TileKey.MAX_LOD; l++) {
+            Path dir = (l == 0) ? this.rootFolder : this.rootFolder.resolve("lod" + l);
+            if (!Files.isDirectory(dir)) {
+                continue;
+            }
+            try (java.util.stream.Stream<Path> s = Files.list(dir)) {
+                s.filter(p -> p.getFileName().toString().endsWith(".omt")).forEach(p -> {
+                    try {
+                        Files.deleteIfExists(p);
+                    } catch (IOException ignored) {}
+                });
+            } catch (IOException ignored) {}
         }
     }
 

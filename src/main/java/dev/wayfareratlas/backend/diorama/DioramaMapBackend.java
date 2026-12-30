@@ -180,9 +180,9 @@ public final class DioramaMapBackend implements MapBackend {
     }
 
     @Override
-    public boolean startBatchLodPrebake(int lod) {
+    public boolean startBatchLodPrebake(int lod, boolean overwriteExisting) {
         SilentPrebakeManager pre = SilentPrebakeManager.active();
-        return pre != null && pre.startBatchLodPrebake(lod);
+        return pre != null && pre.startBatchLodPrebake(lod, overwriteExisting);
     }
 
     @Override

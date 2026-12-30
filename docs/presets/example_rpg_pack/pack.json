@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "packId": "example_rpg_pack",
+  "name": "Example RPG Map Pack",
+  "version": "1.2.0",
+  "description": "Standalone Wayfarer Atlas map pack (.zip). Drop directly into config/wayfarer_atlas/packs/ or <world>/wayfarer_atlas/packs/ without unzipping. Mod configs (client.json, server.json, layers.json) remain completely separate."
+}

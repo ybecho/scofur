@@ -355,11 +355,13 @@ public final class UnlockCinematicController {
         double centerU = MapBackendRegistry.active().projectU(cx, cz);
         double centerV = MapBackendRegistry.active().projectV(cx, anchorY, cz);
 
-        double spanU = Math.max(256.0, activeRegion.spanBlocksX() * 1.38);
-        double spanV = Math.max(256.0, activeRegion.spanBlocksZ() * 1.38);
+        // Frame the unlocked region cleanly with ~26% breathing room (~68% viewport fill),
+        // accounting for Diorama's oblique ~50° vertical pitch compression.
+        double spanU = Math.max(256.0, activeRegion.spanBlocksX() * 1.48);
+        double spanV = Math.max(256.0, activeRegion.spanBlocksZ() * 0.78 * 1.48);
         double zoomX = Math.max(120, screenWidth) / spanU;
         double zoomY = Math.max(120, screenHeight) / spanV;
-        double zoom = Mth.clamp(Math.min(zoomX, zoomY), 0.04, 1.0);
+        double zoom = Mth.clamp(Math.min(zoomX, zoomY), 0.05, 1.0);
         return new double[] {centerU, centerV, zoom};
     }
 

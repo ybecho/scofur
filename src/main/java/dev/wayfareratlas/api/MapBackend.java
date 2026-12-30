@@ -104,6 +104,10 @@ public interface MapBackend {
     }
 
     default boolean startBatchLodPrebake(int lod) {
+        return this.startBatchLodPrebake(lod, false);
+    }
+
+    default boolean startBatchLodPrebake(int lod, boolean overwriteExisting) {
         return false;
     }
 

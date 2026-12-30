@@ -63,16 +63,37 @@ public final class MapRevealOverlayRenderer {
     /** Active per-region radial fog-retreat animations keyed by region ID. */
     private static final java.util.Map<String, ActiveFogReveal> ACTIVE_REVEALS = new java.util.concurrent.ConcurrentHashMap<>();
 
-    private record ActiveFogReveal(
-        String dimension,
-        String regionId,
-        double originX,
-        double originZ,
-        double maxRadius,
-        long startNanos,
-        float delaySec,
-        float durationSec
-    ) {}
+    private static final class ActiveFogReveal {
+        final String dimension;
+        final String regionId;
+        final double originX;
+        final double originZ;
+        final double maxRadius;
+        final float holdSec;
+        final float sweepSec;
+        final float dissolveSec;
+        volatile long firstMapFrameNanos;
+
+        ActiveFogReveal(
+            String dimension,
+            String regionId,
+            double originX,
+            double originZ,
+            double maxRadius,
+            float holdSec,
+            float sweepSec,
+            float dissolveSec
+        ) {
+            this.dimension = dimension;
+            this.regionId = regionId;
+            this.originX = originX;
+            this.originZ = originZ;
+            this.maxRadius = maxRadius;
+            this.holdSec = holdSec;
+            this.sweepSec = sweepSec;
+            this.dissolveSec = dissolveSec;
+        }
+    }
 
     private MapRevealOverlayRenderer() {}
 
@@ -118,16 +139,15 @@ public final class MapRevealOverlayRenderer {
             }
         }
         maxR += 64.0;
-        float delay = syncedWithCinematic ? (UnlockCinematicController.WORLD_DURATION_SEC + 0.35F) : 0.08F;
-        float duration = syncedWithCinematic ? 2.35F : 2.10F;
+        // Timer lazy-starts on the first frame the map actually renders this region,
+        // so neither silent unlock nor cinematic transitions ever miss the reveal wave!
         ACTIVE_REVEALS.put(
             region.definition().id,
             new ActiveFogReveal(
                 region.definition().dimension,
                 region.definition().id,
                 ox, oz, maxR,
-                System.nanoTime(),
-                delay, duration
+                0.35F, 1.95F, 0.75F
             )
         );
     }
@@ -191,6 +211,13 @@ public final class MapRevealOverlayRenderer {
         RegionGridIndex.CompiledRegion revealing = mapCinematic ? UnlockCinematicController.activeRegion() : null;
         float t = mapCinematic ? UnlockCinematicController.phaseElapsedSeconds() : 0.0F;
 
+        // Always render active polygon-clipped radial fog retreats in UNDER_MARKERS (independent of layer toggles)
+        if (stratum == MapLayerConfig.RenderStratum.UNDER_MARKERS && !index.isEmpty() && !ACTIVE_REVEALS.isEmpty()) {
+            renderRadialFogRetreats(
+                graphics, index, dimension, centerU, centerV, zoom, screenWidth, screenHeight
+            );
+        }
+
         for (MapLayerConfig.LayerEntry entry : entries) {
             if (!layerCfg.isEffectiveVisible(entry)) {
                 continue;
@@ -220,11 +247,6 @@ public final class MapRevealOverlayRenderer {
                     if (WayfarerClientConfig.get().showRegionNameWatermarks && zoom <= 0.42) {
                         renderRegionNameWatermarks(
                             graphics, index, store, centerU, centerV, zoom, screenWidth, screenHeight
-                        );
-                    }
-                    if (!WayfarerClientConfig.get().devDisableFog && !ACTIVE_REVEALS.isEmpty()) {
-                        renderRadialFogRetreats(
-                            graphics, index, dimension, centerU, centerV, zoom, screenWidth, screenHeight
                         );
                     }
                 }
@@ -272,28 +294,16 @@ public final class MapRevealOverlayRenderer {
             graphics.fill(0, 0, screenWidth, screenHeight, a | 0xFFF7E2);
         }
 
-        // 2. Crisp harmonic energy ring radiating from the tower (regional fog retreat itself is
-        //    rendered clipped strictly to the region polygon in renderRadialFogRetreats)
+        // 2. Local tower ignition starburst only (the radial fog wave & boundary glow are
+        //    strictly clipped inside the region polygon in renderRadialFogRetreats, never full-screen!)
         BlockPos anchor = revealing.effectiveAnchor();
         float ax = toScreenX(MapBackendRegistry.active().projectU(anchor.getX() + 0.5, anchor.getZ() + 0.5), centerU, zoom, screenWidth);
         float ay = toScreenY(MapBackendRegistry.active().projectV(anchor.getX() + 0.5, anchor.getY(), anchor.getZ() + 0.5), centerV, zoom, screenHeight);
-        float maxRadius = (float) Math.hypot(screenWidth, screenHeight) * 0.68F;
-
-        float sweepT = Mth.clamp((t - 0.35F) / 2.25F, 0.0F, 1.0F);
-        float eased = UnlockCinematicController.easeOutCubic(sweepT);
-        float waveR = eased * maxRadius;
-
-        int rgb = revealing.definition().themeColorRgb;
-        if (sweepT > 0.01F && sweepT < 1.0F) {
-            float band = Math.max(14.0F, waveR * 0.11F);
-            float glowAlpha = (1.0F - sweepT * 0.72F) * 0.82F;
-            drawAnnulus(graphics, ax, ay, Math.max(0.0F, waveR - band), waveR, rgb, 0.0F, glowAlpha);
-            drawAnnulus(graphics, ax, ay, waveR, waveR + band * 0.28F, 0xFFF7DC, glowAlpha * 0.85F, 0.0F);
-
-            float echoR = waveR * 0.74F;
-            if (echoR > 12.0F) {
-                drawAnnulus(graphics, ax, ay, Math.max(0.0F, echoR - band * 0.50F), echoR, 0xFFE6A3, 0.0F, glowAlpha * 0.42F);
-            }
+        if (t < 0.75F) {
+            float ig = UnlockCinematicController.easeOutCubic(Mth.clamp(t / 0.75F, 0.0F, 1.0F));
+            float r = 10.0F + ig * 34.0F;
+            float a = (1.0F - t / 0.75F) * 0.80F;
+            drawAnnulus(graphics, ax, ay, Math.max(0.0F, r - 6.0F), r, 0xFFE8A3, 0.0F, a);
         }
 
         // 3. Genshin-style top-center unlock banner with animated gold dividers
@@ -1031,25 +1041,30 @@ public final class MapRevealOverlayRenderer {
 
         List<String> finished = new ArrayList<>();
         for (ActiveFogReveal rev : ACTIVE_REVEALS.values()) {
-            if (!dimension.equals(rev.dimension())) {
+            if (!dimension.equals(rev.dimension)) {
                 continue;
             }
-            float elapsed = (now - rev.startNanos()) / 1_000_000_000.0F;
-            float prog = (elapsed - rev.delaySec()) / Math.max(0.1F, rev.durationSec());
-            if (prog >= 1.08F) {
-                finished.add(rev.regionId());
+            if (rev.firstMapFrameNanos == 0L) {
+                rev.firstMapFrameNanos = now;
+            }
+            float tSec = (now - rev.firstMapFrameNanos) / 1_000_000_000.0F;
+            float totalDur = rev.holdSec + rev.sweepSec + rev.dissolveSec;
+            if (tSec >= totalDur) {
+                finished.add(rev.regionId);
                 continue;
             }
-            RegionGridIndex.CompiledRegion region = index.get(rev.regionId());
+            RegionGridIndex.CompiledRegion region = index.get(rev.regionId);
             if (region == null) {
-                finished.add(rev.regionId());
+                finished.add(rev.regionId);
                 continue;
             }
 
-            float eased = UnlockCinematicController.easeOutCubic(Mth.clamp(prog, 0.0F, 1.0F));
-            double waveR = eased * rev.maxRadius();
-            double feather = Math.max(96.0, rev.maxRadius() * 0.16);
-            float endFade = prog > 0.92F ? Mth.clamp(1.0F - (prog - 0.92F) / 0.16F, 0.0F, 1.0F) : 1.0F;
+            float sweepT = Mth.clamp((tSec - rev.holdSec) / Math.max(0.1F, rev.sweepSec), 0.0F, 1.0F);
+            float eased = UnlockCinematicController.easeOutCubic(sweepT);
+            double waveR = eased * (rev.maxRadius + 32.0);
+            double feather = Math.max(96.0, rev.maxRadius * 0.15);
+            float dissolveT = Mth.clamp((tSec - (rev.holdSec + rev.sweepSec * 0.85F)) / Math.max(0.1F, rev.dissolveSec), 0.0F, 1.0F);
+            float endFade = 1.0F - UnlockCinematicController.easeOutCubic(dissolveT);
 
             // Compute world bounding box of region polygon
             double minX = Double.POSITIVE_INFINITY, maxX = Double.NEGATIVE_INFINITY;
@@ -1070,55 +1085,101 @@ public final class MapRevealOverlayRenderer {
                 continue;
             }
 
-            int grid = 32;
+            // 1. Polygon-clipped radial cloud fog & luminous retreating wavefront
+            int grid = 44;
             double stepX = (maxX - minX) / grid;
             double stepZ = (maxZ - minZ) / grid;
-            // Soft cloud-white tint matching Diorama's fog palette
-            float fr = 0.87F, fg = 0.90F, fb = 0.95F;
-            int themeRgb = region.definition().themeColorRgb;
-            float tr = ((themeRgb >> 16) & 0xFF) / 255.0F;
-            float tg = ((themeRgb >> 8) & 0xFF) / 255.0F;
-            float tb = (themeRgb & 0xFF) / 255.0F;
+            float fr = 0.89F, fg = 0.92F, fb = 0.96F;
+            // Cyan-gold luminous wavefront palette
+            float wr = 0.82F, wg = 0.94F, wb = 0.82F;
 
-            for (int gx = 0; gx < grid; gx++) {
-                double x0 = minX + gx * stepX;
-                double x1 = x0 + stepX;
-                double mx = (x0 + x1) * 0.5;
-                for (int gz = 0; gz < grid; gz++) {
-                    double z0 = minZ + gz * stepZ;
-                    double z1 = z0 + stepZ;
-                    double mz = (z0 + z1) * 0.5;
-                    if (!index.containsBlockExact(region, mx, mz)) {
+            if (sweepT < 1.0F) {
+                for (int gx = 0; gx < grid; gx++) {
+                    double x0 = minX + gx * stepX;
+                    double x1 = x0 + stepX;
+                    double mx = (x0 + x1) * 0.5;
+                    for (int gz = 0; gz < grid; gz++) {
+                        double z0 = minZ + gz * stepZ;
+                        double z1 = z0 + stepZ;
+                        double mz = (z0 + z1) * 0.5;
+                        if (!index.containsBlockExact(region, mx, mz)) {
+                            continue;
+                        }
+                        float a00 = fogRevealAlpha(x0, z0, rev.originX, rev.originZ, waveR, feather, tSec < rev.holdSec);
+                        float a10 = fogRevealAlpha(x1, z0, rev.originX, rev.originZ, waveR, feather, tSec < rev.holdSec);
+                        float a11 = fogRevealAlpha(x1, z1, rev.originX, rev.originZ, waveR, feather, tSec < rev.holdSec);
+                        float a01 = fogRevealAlpha(x0, z1, rev.originX, rev.originZ, waveR, feather, tSec < rev.holdSec);
+                        if (a00 <= 0.005F && a10 <= 0.005F && a11 <= 0.005F && a01 <= 0.005F) {
+                            continue;
+                        }
+
+                        float sx00 = toScreenX(MapBackendRegistry.active().projectU(x0, z0), centerU, zoom, screenWidth);
+                        float sy00 = toScreenY(MapBackendRegistry.active().projectV(x0, FRONTIER_REF_Y, z0), centerV, zoom, screenHeight);
+                        float sx10 = toScreenX(MapBackendRegistry.active().projectU(x1, z0), centerU, zoom, screenWidth);
+                        float sy10 = toScreenY(MapBackendRegistry.active().projectV(x1, FRONTIER_REF_Y, z0), centerV, zoom, screenHeight);
+                        float sx11 = toScreenX(MapBackendRegistry.active().projectU(x1, z1), centerU, zoom, screenWidth);
+                        float sy11 = toScreenY(MapBackendRegistry.active().projectV(x1, FRONTIER_REF_Y, z1), centerV, zoom, screenHeight);
+                        float sx01 = toScreenX(MapBackendRegistry.active().projectU(x0, z1), centerU, zoom, screenWidth);
+                        float sy01 = toScreenY(MapBackendRegistry.active().projectV(x0, FRONTIER_REF_Y, z1), centerV, zoom, screenHeight);
+
+                        float rim00 = edgeGlow(a00);
+                        float rim10 = edgeGlow(a10);
+                        float rim11 = edgeGlow(a11);
+                        float rim01 = edgeGlow(a01);
+
+                        buf.vertex(mat, sx00, sy00, 0.0F).color(Mth.lerp(rim00, fr, wr), Mth.lerp(rim00, fg, wg), Mth.lerp(rim00, fb, wb), a00).endVertex();
+                        buf.vertex(mat, sx10, sy10, 0.0F).color(Mth.lerp(rim10, fr, wr), Mth.lerp(rim10, fg, wg), Mth.lerp(rim10, fb, wb), a10).endVertex();
+                        buf.vertex(mat, sx11, sy11, 0.0F).color(Mth.lerp(rim11, fr, wr), Mth.lerp(rim11, fg, wg), Mth.lerp(rim11, fb, wb), a11).endVertex();
+                        buf.vertex(mat, sx01, sy01, 0.0F).color(Mth.lerp(rim01, fr, wr), Mth.lerp(rim01, fg, wg), Mth.lerp(rim01, fb, wb), a01).endVertex();
+                        any = true;
+                    }
+                }
+            }
+
+            // 2. Progressive polygon boundary glow: illuminates ONLY boundary edges already touched
+            //    by the wave, then smoothly dissolves into the 32-block feathered mist!
+            if (tSec >= rev.holdSec && endFade > 0.01F) {
+                for (RegionDefinition.ShapeSpec shape : region.definition().shapes) {
+                    if (shape.type() != RegionDefinition.ShapeType.POLYGON || shape.outer() == null || shape.outer().length < 3) {
                         continue;
                     }
-                    float a00 = fogRevealAlpha(x0, z0, rev.originX(), rev.originZ(), waveR, feather) * endFade;
-                    float a10 = fogRevealAlpha(x1, z0, rev.originX(), rev.originZ(), waveR, feather) * endFade;
-                    float a11 = fogRevealAlpha(x1, z1, rev.originX(), rev.originZ(), waveR, feather) * endFade;
-                    float a01 = fogRevealAlpha(x0, z1, rev.originX(), rev.originZ(), waveR, feather) * endFade;
-                    if (a00 <= 0.005F && a10 <= 0.005F && a11 <= 0.005F && a01 <= 0.005F) {
-                        continue;
+                    double[][] ring = shape.outer();
+                    int n = ring.length;
+                    for (int i = 0; i < n; i++) {
+                        double[] p0 = ring[i];
+                        double[] p1 = ring[(i + 1) % n];
+                        double midX = (p0[0] + p1[0]) * 0.5;
+                        double midZ = (p0[1] + p1[1]) * 0.5;
+                        double dEdge = Math.hypot(midX - rev.originX, midZ - rev.originZ);
+                        float reached = Mth.clamp((float) ((waveR - dEdge + 48.0) / 110.0), 0.0F, 1.0F);
+                        float edgeAlpha = reached * endFade;
+                        if (edgeAlpha <= 0.01F) {
+                            continue;
+                        }
+                        float x0 = toScreenX(MapBackendRegistry.active().projectU(p0[0], p0[1]), centerU, zoom, screenWidth);
+                        float y0 = toScreenY(MapBackendRegistry.active().projectV(p0[0], FRONTIER_REF_Y, p0[1]), centerV, zoom, screenHeight);
+                        float x1 = toScreenX(MapBackendRegistry.active().projectU(p1[0], p1[1]), centerU, zoom, screenWidth);
+                        float y1 = toScreenY(MapBackendRegistry.active().projectV(p1[0], FRONTIER_REF_Y, p1[1]), centerV, zoom, screenHeight);
+                        float dx = x1 - x0;
+                        float dy = y1 - y0;
+                        float len = (float) Math.hypot(dx, dy);
+                        if (len < 0.5F) continue;
+                        // Soft outer glow halo + crisp luminous core along the exact boundary
+                        float nxHalo = (-dy / len) * 4.5F;
+                        float nyHalo = (dx / len) * 4.5F;
+                        buf.vertex(mat, x0 - nxHalo, y0 - nyHalo, 0.0F).color(0.76F, 0.94F, 0.98F, edgeAlpha * 0.36F).endVertex();
+                        buf.vertex(mat, x1 - nxHalo, y1 - nyHalo, 0.0F).color(0.76F, 0.94F, 0.98F, edgeAlpha * 0.36F).endVertex();
+                        buf.vertex(mat, x1 + nxHalo, y1 + nyHalo, 0.0F).color(0.76F, 0.94F, 0.98F, edgeAlpha * 0.36F).endVertex();
+                        buf.vertex(mat, x0 + nxHalo, y0 + nyHalo, 0.0F).color(0.76F, 0.94F, 0.98F, edgeAlpha * 0.36F).endVertex();
+
+                        float nxCore = (-dy / len) * 1.6F;
+                        float nyCore = (dx / len) * 1.6F;
+                        buf.vertex(mat, x0 - nxCore, y0 - nyCore, 0.0F).color(1.0F, 0.95F, 0.78F, edgeAlpha * 0.85F).endVertex();
+                        buf.vertex(mat, x1 - nxCore, y1 - nyCore, 0.0F).color(1.0F, 0.95F, 0.78F, edgeAlpha * 0.85F).endVertex();
+                        buf.vertex(mat, x1 + nxCore, y1 + nyCore, 0.0F).color(1.0F, 0.95F, 0.78F, edgeAlpha * 0.85F).endVertex();
+                        buf.vertex(mat, x0 + nxCore, y0 + nyCore, 0.0F).color(1.0F, 0.95F, 0.78F, edgeAlpha * 0.85F).endVertex();
+                        any = true;
                     }
-
-                    float sx00 = toScreenX(MapBackendRegistry.active().projectU(x0, z0), centerU, zoom, screenWidth);
-                    float sy00 = toScreenY(MapBackendRegistry.active().projectV(x0, FRONTIER_REF_Y, z0), centerV, zoom, screenHeight);
-                    float sx10 = toScreenX(MapBackendRegistry.active().projectU(x1, z0), centerU, zoom, screenWidth);
-                    float sy10 = toScreenY(MapBackendRegistry.active().projectV(x1, FRONTIER_REF_Y, z0), centerV, zoom, screenHeight);
-                    float sx11 = toScreenX(MapBackendRegistry.active().projectU(x1, z1), centerU, zoom, screenWidth);
-                    float sy11 = toScreenY(MapBackendRegistry.active().projectV(x1, FRONTIER_REF_Y, z1), centerV, zoom, screenHeight);
-                    float sx01 = toScreenX(MapBackendRegistry.active().projectU(x0, z1), centerU, zoom, screenWidth);
-                    float sy01 = toScreenY(MapBackendRegistry.active().projectV(x0, FRONTIER_REF_Y, z1), centerV, zoom, screenHeight);
-
-                    // Subtle theme-tinted luminous rim along the retreating edge (0.15 < alpha < 0.85)
-                    float rim00 = edgeGlow(a00);
-                    float rim10 = edgeGlow(a10);
-                    float rim11 = edgeGlow(a11);
-                    float rim01 = edgeGlow(a01);
-
-                    buf.vertex(mat, sx00, sy00, 0.0F).color(Mth.lerp(rim00, fr, tr), Mth.lerp(rim00, fg, tg), Mth.lerp(rim00, fb, tb), a00).endVertex();
-                    buf.vertex(mat, sx10, sy10, 0.0F).color(Mth.lerp(rim10, fr, tr), Mth.lerp(rim10, fg, tg), Mth.lerp(rim10, fb, tb), a10).endVertex();
-                    buf.vertex(mat, sx11, sy11, 0.0F).color(Mth.lerp(rim11, fr, tr), Mth.lerp(rim11, fg, tg), Mth.lerp(rim11, fb, tb), a11).endVertex();
-                    buf.vertex(mat, sx01, sy01, 0.0F).color(Mth.lerp(rim01, fr, tr), Mth.lerp(rim01, fg, tg), Mth.lerp(rim01, fb, tb), a01).endVertex();
-                    any = true;
                 }
             }
         }
@@ -1133,13 +1194,19 @@ public final class MapRevealOverlayRenderer {
         RenderSystem.enableCull();
     }
 
-    private static float fogRevealAlpha(double x, double z, double ox, double oz, double waveR, double feather) {
-        double d = Math.hypot(x - ox, z - oz);
+    private static float fogRevealAlpha(double x, double z, double ox, double oz, double waveR, double feather, boolean holdFull) {
+        if (holdFull) {
+            return 0.96F;
+        }
+        double dx = x - ox;
+        double dz = z - oz;
+        double angle = Math.atan2(dz, dx);
+        double wisp = (Math.sin(angle * 7.0) * 0.45 + Math.cos(angle * 13.0 + 1.2) * 0.35) * (feather * 0.22);
+        double d = Math.hypot(dx, dz) + wisp;
         double inner = waveR - feather;
         if (d <= inner) return 0.0F;
         if (d >= waveR) return 0.96F;
         float t = (float) ((d - inner) / Math.max(1.0, feather));
-        // Smoothstep
         return (t * t * (3.0F - 2.0F * t)) * 0.96F;
     }
 

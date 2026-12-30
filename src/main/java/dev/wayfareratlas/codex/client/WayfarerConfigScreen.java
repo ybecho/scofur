@@ -85,6 +85,7 @@ public class WayfarerConfigScreen extends Screen {
     // Dev tab state
     private int selectedRegionIdx = 0;
     private int prebakeTargetLod = 3;
+    private boolean prebakeOverwrite = false;
     private boolean confirmSoftReset = false;
     private String statusBanner = "";
 
@@ -664,15 +665,22 @@ public class WayfarerConfigScreen extends Screen {
         this.rows.add(new HeaderRow("一键全区指定 LOD 预烘焙"));
         this.rows.add(new CycleRow(
             "目标烘焙 LOD",
-            "选择直出预烘焙的 LOD 等级（范围=当前维度全部区域，写入隐藏 prebaked/ 并自动生成上层概览）。",
+            "选择直出预烘焙的 LOD 等级（LOD 1~4 使用自研多尺度斜投影概览器，几十秒无错位出全图）。",
             () -> "LOD " + this.prebakeTargetLod,
             () -> this.prebakeTargetLod = Math.floorMod(this.prebakeTargetLod - 1, 5),
             () -> this.prebakeTargetLod = (this.prebakeTargetLod + 1) % 5,
             () -> !MapBackendRegistry.active().batchPrebakeStatus().running()
         ));
+        this.rows.add(new ToggleRow(
+            "覆盖旧缓存重烘",
+            "开启后将在开始烘焙前自动清理目标 LOD 及上层的旧缓存瓦片并全部重新烘焙（用于洗掉旧错位瓦片）。",
+            () -> this.prebakeOverwrite,
+            v -> this.prebakeOverwrite = v,
+            () -> !MapBackendRegistry.active().batchPrebakeStatus().running()
+        ));
         this.rows.add(new DualActionRow(
             "预烘焙控制",
-            "一键启动多线程预烘焙（自动跳过已烘完瓦片，支持断点续烘、暂停与安全取消）。",
+            "一键启动多线程预烘焙（支持断点续烘、暂停与安全取消）。",
             "开始 / 暂停",
             0x2C966E,
             () -> {
@@ -684,8 +692,10 @@ public class WayfarerConfigScreen extends Screen {
                 if (st.running()) {
                     MapBackendRegistry.active().togglePauseBatchPrebake();
                 } else {
-                    boolean ok = MapBackendRegistry.active().startBatchLodPrebake(this.prebakeTargetLod);
-                    this.statusBanner = ok ? "已启动全区 LOD " + this.prebakeTargetLod + " 预烘焙" : "启动失败，请确认已加载区域 JSON";
+                    boolean ok = MapBackendRegistry.active().startBatchLodPrebake(this.prebakeTargetLod, this.prebakeOverwrite);
+                    this.statusBanner = ok
+                        ? "已启动全区 LOD " + this.prebakeTargetLod + (this.prebakeOverwrite ? " 覆盖重烘" : " 预烘焙")
+                        : "启动失败，请确认已加载区域 JSON";
                 }
             },
             "停止取消",

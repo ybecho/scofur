@@ -2,10 +2,8 @@ package dev.wayfareratlas.config;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import dev.wayfareratlas.util.SafeFiles;
-import java.nio.file.Files;
+import dev.wayfareratlas.util.MapPackLoader;
 import java.nio.file.Path;
-import net.fabricmc.loader.api.FabricLoader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -40,36 +38,20 @@ public final class CinematicThemeConfig {
     }
 
     public static void reload(Path worldSaveDir) {
-        Path globalPath = FabricLoader.getInstance().getConfigDir().resolve("wayfarer_atlas").resolve("cinematic.json");
-        CinematicThemeConfig loaded = tryRead(globalPath);
-        if (loaded == null) {
-            loaded = new CinematicThemeConfig();
+        MapPackLoader.PackEntry entry = MapPackLoader.findFile(worldSaveDir, "cinematic.json");
+        CinematicThemeConfig loaded = null;
+        if (entry != null) {
             try {
-                SafeFiles.atomicWriteString(globalPath, GSON.toJson(loaded));
-            } catch (Exception ignored) {
+                loaded = GSON.fromJson(entry.utf8(), CinematicThemeConfig.class);
+            } catch (Exception e) {
+                LOGGER.warn("Failed to parse cinematic theme {}", entry.sourceLabel(), e);
             }
         }
-        if (worldSaveDir != null) {
-            Path worldPath = worldSaveDir.resolve("wayfarer_atlas").resolve("cinematic.json");
-            CinematicThemeConfig override = tryRead(worldPath);
-            if (override != null) {
-                loaded = override;
-            }
+        if (loaded == null) {
+            loaded = new CinematicThemeConfig();
         }
         loaded.clamp();
         active = loaded;
-    }
-
-    private static CinematicThemeConfig tryRead(Path p) {
-        if (!Files.isRegularFile(p)) {
-            return null;
-        }
-        try {
-            return GSON.fromJson(Files.readString(p), CinematicThemeConfig.class);
-        } catch (Exception e) {
-            LOGGER.warn("Failed to parse cinematic theme {}", p, e);
-            return null;
-        }
     }
 
     private void clamp() {
