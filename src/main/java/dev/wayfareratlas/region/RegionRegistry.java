@@ -229,8 +229,8 @@ public final class RegionRegistry {
         }
 
         int persistentPinLod = -1;
-        if (o.has("persistentPinLod") && o.get("persistentPinLod").isJsonPrimitive()) {
-            persistentPinLod = Math.max(-1, Math.min(2, o.get("persistentPinLod").getAsInt()));
+        if (obj.has("persistentPinLod") && obj.get("persistentPinLod").isJsonPrimitive()) {
+            persistentPinLod = Math.max(-1, Math.min(2, obj.get("persistentPinLod").getAsInt()));
         }
 
         return new RegionDefinition(id, name, subtitle, dimension, themeRgb, icon, anchor, maskColor, shapes, trigger, persistentPinLod);
