@@ -1,20 +1,28 @@
 package dev.wayfareratlas.backend.diorama.mixin;
 
+import dev.diorama.MapMenu;
 import dev.diorama.MapScreen;
-import dev.wayfareratlas.config.WayfarerClientConfig;
-import dev.wayfareratlas.region.ExploredChunkStore;
+import dev.diorama.bake.TileKey;
+import dev.diorama.drawing.Drawing;
+import dev.diorama.render.MapLevel;
+import dev.wayfareratlas.backend.diorama.DioramaMapBackend;
 import dev.wayfareratlas.cinematic.MapRevealOverlayRenderer;
 import dev.wayfareratlas.cinematic.UnlockCinematicController;
+import dev.wayfareratlas.config.WayfarerClientConfig;
 import dev.wayfareratlas.legend.LegendLayersScreen;
-import dev.wayfareratlas.backend.diorama.DioramaMapBackend;
 import dev.wayfareratlas.legend.MapLayerConfig;
+import dev.wayfareratlas.region.ExploredChunkStore;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 import org.spongepowered.asm.mixin.Mixin;
@@ -28,11 +36,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 /**
  * Enhances Diorama's fullscreen {@link MapScreen} with:
  * <ol>
- *   <li>A dedicated "图例图层" (Legend &amp; Layers) top-bar button opening {@link LegendLayersScreen}.</li>
- *   <li>Real multi-stratum Z-ordered rendering (below markers, between radar &amp; waypoints, or on top
- *       of waypoints, always cleanly below HUD bars and context menus).</li>
- *   <li>Textured 64x64 RPG tower/statue/obelisk/star emblems with hover tooltip cards and dwell tooltip.</li>
- *   <li>Automatic camera framing and reveal wave during the Genshin-style unlock cinematic.</li>
+ *   <li>A Diorama-styled 20x20 icon-only Legend &amp; Layers button in the bottom-right control
+ *       cluster (no text label, hover tooltip only, zero top-bar clutter).</li>
+ *   <li>Real multi-stratum Z-ordered rendering + radial tower fog-retreat animation.</li>
+ *   <li>Clean hover tooltips: suppresses Diorama's ground coordinate tooltip while hovering a
+ *       Wayfarer legend pin so the two tooltips never overlap.</li>
+ *   <li>Full native right-click context menu on any legend icon (unlocked or locked) using the
+ *       icon's exact world coordinates.</li>
  * </ol>
  */
 @Mixin(MapScreen.class)
@@ -51,6 +61,52 @@ public abstract class MapScreenMixin extends Screen {
 
     @Shadow(remap = false)
     private String otherDimension;
+
+    @Shadow(remap = false)
+    private int layer;
+
+    @Shadow(remap = false)
+    private Button export;
+
+    @Shadow(remap = false)
+    private Button zoomIn;
+
+    @Shadow(remap = false)
+    private Button zoomOut;
+
+    @Shadow(remap = false)
+    private Button recenter;
+
+    @Shadow(remap = false)
+    private Button dimensionButton;
+
+    @Shadow(remap = false)
+    private Button drawButton;
+
+    @Shadow(remap = false)
+    private Button facingButton;
+
+    @Shadow(remap = false)
+    private Button dayNightButton;
+
+    @Shadow(remap = false)
+    private Button goButton;
+
+    @Shadow(remap = false)
+    private EditBox goBox;
+
+    @Shadow(remap = false)
+    private MapMenu menu;
+
+    @Shadow(remap = false)
+    private Drawing drawingUnder(double screenX, double screenY) {
+        throw new AssertionError();
+    }
+
+    @Shadow(remap = false)
+    private List<MapMenu.Item> spotMenu(Drawing drawing, MapLevel.Spot found, BlockPos rough) {
+        throw new AssertionError();
+    }
 
     @Unique
     private Button der$legendButton;
@@ -74,26 +130,151 @@ public abstract class MapScreenMixin extends Screen {
     @Inject(method = "init", at = @At("TAIL"), require = 0)
     private void der$addLegendButton(CallbackInfo ci) {
         MapLayerConfig.get().syncFromExternalSettings();
-        int right = this.width;
-        for (var child : this.children()) {
-            if (child instanceof Button btn && btn.visible && btn.getY() == 0) {
-                right = Math.min(right, btn.getX());
-            }
-        }
-        int btnW = 58;
-        int btnX = Math.max(8, right - btnW - 2);
         this.der$legendButton = this.addRenderableWidget(
             Button.builder(
-                Component.translatable("diorama.map.legend"),
-                b -> Minecraft.getInstance().setScreen(new LegendLayersScreen(this))
-            ).bounds(btnX, 0, btnW, 16).build()
+                Component.empty(),
+                b -> {
+                    this.menu = null;
+                    Minecraft.getInstance().setScreen(new LegendLayersScreen(this));
+                }
+            )
+            .size(20, 20)
+            .tooltip(Tooltip.create(Component.literal("图例与图层")))
+            .createNarration(n -> Component.translatable("diorama.map.legend"))
+            .build()
         );
+        this.der$positionLegendButton();
     }
 
-    @Inject(method = "buttonsStart()I", at = @At("RETURN"), cancellable = true, remap = false, require = 0)
-    private void der$includeLegendButtonInStart(CallbackInfoReturnable<Integer> cir) {
-        if (this.der$legendButton != null && this.der$legendButton.visible) {
-            cir.setReturnValue(Math.min(cir.getReturnValue(), this.der$legendButton.getX()));
+    @Inject(method = "placeControls()V", at = @At("TAIL"), remap = false, require = 0)
+    private void der$repositionLegendButton(CallbackInfo ci) {
+        this.der$positionLegendButton();
+    }
+
+    @Unique
+    private void der$positionLegendButton() {
+        WayfarerClientConfig cfg = WayfarerClientConfig.get();
+        if (!cfg.customMapButtonLayout) {
+            if (this.der$legendButton != null) {
+                this.der$legendButton.visible = true;
+                if (this.zoomIn != null) {
+                    this.der$legendButton.setPosition(this.zoomIn.getX() - 22, this.zoomIn.getY());
+                } else {
+                    this.der$legendButton.setPosition(this.width - 48, this.height - 90);
+                }
+            }
+            return;
+        }
+
+        // Adaptive bottom-left & bottom-right 2-column grid layout with automatic compaction
+        List<String> rightIds = new ArrayList<>();
+        List<String> leftIds = new ArrayList<>();
+
+        for (String id : WayfarerClientConfig.MAP_BUTTON_IDS) {
+            Button btn = this.der$buttonById(id);
+            if (btn == null) {
+                continue;
+            }
+            WayfarerClientConfig.MapButtonSlot slot = cfg.buttonSlot(id);
+            if (!slot.visible) {
+                btn.visible = false;
+                // Move offscreen so Diorama's hardcoded recenter/draw icons never float when hidden
+                btn.setPosition(-1000, -1000);
+                continue;
+            }
+            // Respect Diorama's own contextual hiding (e.g. single-dimension hides dimensionButton)
+            if (!btn.visible && !"legend".equals(id)) {
+                continue;
+            }
+            if ("legend".equals(id)) {
+                btn.visible = true;
+            }
+            if ("LEFT".equals(slot.corner)) {
+                leftIds.add(id);
+            } else {
+                rightIds.add(id);
+            }
+        }
+
+        rightIds.sort(Comparator.comparingInt(id -> cfg.buttonSlot(id).order));
+        leftIds.sort(Comparator.comparingInt(id -> cfg.buttonSlot(id).order));
+
+        boolean caves = this.layer != TileKey.SURFACE;
+        int baseRightX = this.width - (caves ? 56 : 26);
+        int baseLeftX = 6;
+        int baseBottomY = this.height - 42;
+        int step = 22;
+
+        for (int i = 0; i < rightIds.size(); i++) {
+            Button btn = this.der$buttonById(rightIds.get(i));
+            if (btn != null) {
+                btn.setPosition(baseRightX - (i % 2) * step, baseBottomY - (i / 2) * step);
+            }
+        }
+        for (int i = 0; i < leftIds.size(); i++) {
+            Button btn = this.der$buttonById(leftIds.get(i));
+            if (btn != null) {
+                btn.setPosition(baseLeftX + (i % 2) * step, baseBottomY - (i / 2) * step);
+            }
+        }
+
+        // Keep the Go-To search EditBox cleanly anchored beside goButton (flips left if docked right)
+        if (this.goButton != null && this.goBox != null) {
+            if (!this.goButton.visible) {
+                this.goBox.setVisible(false);
+            } else if (this.goButton.getX() > this.width / 2) {
+                this.goBox.setPosition(this.goButton.getX() - this.goBox.getWidth() - 4, this.goButton.getY());
+            } else {
+                this.goBox.setPosition(this.goButton.getX() + 22, this.goButton.getY());
+            }
+        }
+    }
+
+    @Unique
+    private Button der$buttonById(String id) {
+        return switch (id) {
+            case "recenter" -> this.recenter;
+            case "facing" -> this.facingButton;
+            case "zoomOut" -> this.zoomOut;
+            case "dayNight" -> this.dayNightButton;
+            case "zoomIn" -> this.zoomIn;
+            case "legend" -> this.der$legendButton;
+            case "draw" -> this.drawButton;
+            case "export" -> this.export;
+            case "dimension" -> this.dimensionButton;
+            case "go" -> this.goButton;
+            default -> null;
+        };
+    }
+
+    /** Suppress Diorama's ground coordinate tooltip when hovering a legend pin or the legend button. */
+    @Inject(method = "spotTooltip(II)Ljava/util/List;", at = @At("HEAD"), cancellable = true, remap = false, require = 0)
+    private void der$suppressGroundTooltipOverPin(int mouseX, int mouseY, CallbackInfoReturnable<List<FormattedCharSequence>> cir) {
+        if (MapRevealOverlayRenderer.hasHoveredPin()) {
+            cir.setReturnValue(null);
+            return;
+        }
+        if (this.der$legendButton != null && this.der$legendButton.visible && this.der$legendButton.isMouseOver(mouseX, mouseY)) {
+            cir.setReturnValue(null);
+        }
+    }
+
+    /**
+     * Right-clicking any legend icon (unlocked or locked) opens Diorama's full native spot menu
+     * anchored at the icon's exact world coordinates (teleport, add waypoint, copy coords, etc.).
+     */
+    @Inject(method = "openMenu(DD)V", at = @At("HEAD"), cancellable = true, remap = false, require = 0)
+    private void der$openFullSpotMenuOnLegendPin(double screenX, double screenY, CallbackInfo ci) {
+        BlockPos pinPos = MapRevealOverlayRenderer.hoveredPinPos();
+        if (pinPos == null) {
+            return;
+        }
+        Drawing drawing = this.drawingUnder(screenX, screenY);
+        MapLevel.Spot spot = new MapLevel.Spot(pinPos, false);
+        List<MapMenu.Item> items = this.spotMenu(drawing, spot, pinPos);
+        if (items != null && !items.isEmpty()) {
+            this.menu = new MapMenu(items, this.font, screenX, screenY, this.width, this.height);
+            ci.cancel();
         }
     }
 
@@ -183,14 +364,46 @@ public abstract class MapScreenMixin extends Screen {
     }
 
     @Inject(method = "render", at = @At("TAIL"), require = 0)
-    private void der$renderFallbackAndTooltip(GuiGraphics graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
+    private void der$renderFallbackIconAndTooltip(GuiGraphics graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
         String dim = this.der$currentDimension();
         if (dim != null && !this.der$renderedStrata) {
             MapRevealOverlayRenderer.renderAllFallback(
                 graphics, dim, this.centerU, this.centerV, this.zoom, this.width, this.height, mouseX, mouseY
             );
         }
-        MapRevealOverlayRenderer.renderHoverTooltip(graphics, mouseX, mouseY, this.width, this.height);
+        // Draw crisp Diorama-matched pixel-art layers glyph centered on our 20x20 square button
+        if (this.der$legendButton != null && this.der$legendButton.visible) {
+            this.der$drawLegendGlyph(graphics, this.der$legendButton.getX(), this.der$legendButton.getY());
+        }
+        // Only draw legend hover card when right-click menu is closed
+        if (this.menu == null) {
+            MapRevealOverlayRenderer.renderHoverTooltip(graphics, mouseX, mouseY, this.width, this.height);
+        }
+    }
+
+    /** Crisp 12x12 white layered-diamond icon matching Diorama's bottom-right square icon buttons. */
+    @Unique
+    private void der$drawLegendGlyph(GuiGraphics g, int bx, int by) {
+        int cx = bx + 10;
+        int top = by + 4;
+        int c = 0xFFFFFFFF;
+        int dim = 0xFFD0D8E4;
+        // Top diamond (solid)
+        g.fill(cx - 1, top, cx + 1, top + 1, c);
+        g.fill(cx - 3, top + 1, cx + 3, top + 2, c);
+        g.fill(cx - 5, top + 2, cx + 5, top + 3, c);
+        g.fill(cx - 3, top + 3, cx + 3, top + 4, c);
+        g.fill(cx - 1, top + 4, cx + 1, top + 5, c);
+        // Middle layer chevron
+        g.fill(cx - 5, top + 6, cx - 2, top + 7, dim);
+        g.fill(cx + 2, top + 6, cx + 5, top + 7, dim);
+        g.fill(cx - 3, top + 7, cx + 3, top + 8, dim);
+        g.fill(cx - 1, top + 8, cx + 1, top + 9, dim);
+        // Bottom layer chevron
+        g.fill(cx - 5, top + 9, cx - 2, top + 10, dim);
+        g.fill(cx + 2, top + 9, cx + 5, top + 10, dim);
+        g.fill(cx - 3, top + 10, cx + 3, top + 11, dim);
+        g.fill(cx - 1, top + 11, cx + 1, top + 12, dim);
     }
 
     @Inject(method = "withClaim(Ljava/util/List;II)Ljava/util/List;", at = @At("RETURN"), cancellable = true, remap = false, require = 0)

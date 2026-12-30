@@ -76,6 +76,41 @@ public interface MapBackend {
         return "off";
     }
 
+    /** Detailed live progress snapshot for the one-click batch LOD prebaker. */
+    record PrebakeStatus(
+        boolean available,
+        boolean running,
+        boolean paused,
+        int targetLod,
+        int completed,
+        int total,
+        int skippedExisting,
+        double tilesPerSec,
+        long etaSeconds,
+        int workerThreads,
+        String statusText
+    ) {
+        public static PrebakeStatus unavailable(String reason) {
+            return new PrebakeStatus(false, false, false, 3, 0, 0, 0, 0.0, -1L, 0, reason);
+        }
+
+        public float progressFraction() {
+            return this.total <= 0 ? 0.0F : Math.max(0.0F, Math.min(1.0F, (float) this.completed / this.total));
+        }
+    }
+
+    default PrebakeStatus batchPrebakeStatus() {
+        return PrebakeStatus.unavailable("仅单人本地存档支持离线预烘焙");
+    }
+
+    default boolean startBatchLodPrebake(int lod) {
+        return false;
+    }
+
+    default void togglePauseBatchPrebake() {}
+
+    default void cancelBatchPrebake() {}
+
     /** Registers backend-native legend folders &amp; layers into {@link MapLayerConfig}. */
     default void registerNativeLegendLayers(MapLayerConfig cfg) {}
 

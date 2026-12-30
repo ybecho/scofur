@@ -171,6 +171,37 @@ public final class DioramaMapBackend implements MapBackend {
     }
 
     @Override
+    public PrebakeStatus batchPrebakeStatus() {
+        SilentPrebakeManager pre = SilentPrebakeManager.active();
+        if (pre == null) {
+            return PrebakeStatus.unavailable("请先进入单人存档（本地 .mca 可读）");
+        }
+        return pre.batchPrebakeStatus();
+    }
+
+    @Override
+    public boolean startBatchLodPrebake(int lod) {
+        SilentPrebakeManager pre = SilentPrebakeManager.active();
+        return pre != null && pre.startBatchLodPrebake(lod);
+    }
+
+    @Override
+    public void togglePauseBatchPrebake() {
+        SilentPrebakeManager pre = SilentPrebakeManager.active();
+        if (pre != null) {
+            pre.togglePauseBatchPrebake();
+        }
+    }
+
+    @Override
+    public void cancelBatchPrebake() {
+        SilentPrebakeManager pre = SilentPrebakeManager.active();
+        if (pre != null) {
+            pre.cancelBatchPrebake();
+        }
+    }
+
+    @Override
     public void registerNativeLegendLayers(MapLayerConfig cfg) {
         cfg.registerExtensionFolder(FOLDER_DIORAMA_MARKERS, "地图后端标记点", 0xF5B942);
         cfg.registerExtensionFolder(FOLDER_DIORAMA_OVERLAYS, "地图后端地形叠加层", 0x6BE08A);

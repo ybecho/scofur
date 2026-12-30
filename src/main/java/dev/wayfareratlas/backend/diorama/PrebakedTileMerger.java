@@ -59,11 +59,24 @@ public final class PrebakedTileMerger {
      * padded slightly outward so the smooth border feather band never clips on a tile boundary.
      */
     public static Set<TileKey> tileKeysForRegion(RegionGridIndex.CompiledRegion region, int minY, int maxY) {
+        return tileKeysForRegionAtLod(region, minY, maxY, 0);
+    }
+
+    /**
+     * Computes all surface {@link TileKey}s at a specific {@code lod} (0..11) covering {@code region}.
+     */
+    public static Set<TileKey> tileKeysForRegionAtLod(
+        RegionGridIndex.CompiledRegion region,
+        int minY,
+        int maxY,
+        int lod
+    ) {
         Set<TileKey> keys = new HashSet<>();
         if (region == null || region.coveredChunks().length == 0) {
             return keys;
         }
-        double units = Projection.TILE_UNITS;
+        int clampedLod = Math.max(0, Math.min(TileKey.MAX_LOD, lod));
+        double units = (double) Projection.TILE_UNITS * (1 << clampedLod);
         double pad = DEFAULT_OUTWARD_FEATHER_BLOCKS + 8.0;
         for (long ck : region.coveredChunks()) {
             int cx = (int) (ck >> 32);
@@ -92,7 +105,7 @@ public final class PrebakedTileMerger {
             int tv1 = (int) Math.floor(maxV / units);
             for (int tu = tu0; tu <= tu1; tu++) {
                 for (int tv = tv0; tv <= tv1; tv++) {
-                    keys.add(new TileKey(TileKey.SURFACE, tu, tv, 0));
+                    keys.add(new TileKey(TileKey.SURFACE, tu, tv, clampedLod));
                 }
             }
         }

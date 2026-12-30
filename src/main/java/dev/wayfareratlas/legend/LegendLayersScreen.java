@@ -106,14 +106,14 @@ public final class LegendLayersScreen extends Screen {
         this.clearWidgets();
         this.renameBox = null;
 
-        // Top header toolbar buttons
+        // Top header toolbar buttons (compact, zero overlap with title)
         int btnY = this.panelY + 5;
         int right = this.panelX + this.panelW - 6;
 
         Button doneBtn = Button.builder(Component.translatable("wayfarer_atlas.legend.done"), b -> this.onClose())
-            .bounds(right - 46, btnY, 46, 20).build();
+            .bounds(right - 40, btnY, 40, 20).build();
         this.addRenderableWidget(doneBtn);
-        right -= 50;
+        right -= 44;
 
         Button resetBtn = Button.builder(Component.translatable("wayfarer_atlas.legend.reset"), b -> {
             this.cfg.resetDefaults();
@@ -123,25 +123,26 @@ public final class LegendLayersScreen extends Screen {
             }
             this.rebuildTreeRows();
             this.rebuildLayerWidgets();
-        }).bounds(right - 56, btnY, 56, 20).build();
+        }).bounds(right - 42, btnY, 42, 20).build();
         this.addRenderableWidget(resetBtn);
-        right -= 60;
+        right -= 46;
 
-        Button showAllBtn = Button.builder(Component.translatable("wayfarer_atlas.legend.show_all"), b -> {
-            this.cfg.setAllVisible(true);
+        boolean anyVisible = this.cfg.layers.stream().anyMatch(l -> l.visible);
+        Button toggleAllBtn = Button.builder(Component.literal(anyVisible ? "全隐" : "全显"), b -> {
+            this.cfg.setAllVisible(!anyVisible);
             this.rebuildLayerWidgets();
-        }).bounds(right - 44, btnY, 44, 20).build();
-        this.addRenderableWidget(showAllBtn);
-        right -= 48;
+        }).bounds(right - 36, btnY, 36, 20).build();
+        this.addRenderableWidget(toggleAllBtn);
+        right -= 40;
 
-        Button newFolderBtn = Button.builder(Component.translatable("wayfarer_atlas.legend.new_folder"), b -> {
+        Button newFolderBtn = Button.builder(Component.literal("+分组"), b -> {
             MapLayerConfig.LayerFolder created = this.cfg.createCustomFolder("自定义分组 " + (this.cfg.folders.size() + 1));
             this.selectedLayerId = null;
             this.selectedFolderId = created.id;
             this.rebuildTreeRows();
             this.scrollPx = this.maxScrollPx;
             this.rebuildLayerWidgets();
-        }).bounds(right - 68, btnY, 68, 20).build();
+        }).bounds(right - 44, btnY, 44, 20).build();
         this.addRenderableWidget(newFolderBtn);
 
         // Right Inspector Controls
@@ -343,11 +344,10 @@ public final class LegendLayersScreen extends Screen {
         // Main outer RPG slate frame with antique-gold accent border
         drawFramedPanel(graphics, this.panelX, this.panelY, this.panelW, this.panelH, 0xF2101622, 0xD0C8A458);
 
-        // Header strip
+        // Header strip (concise title, zero collision with right toolbar)
         graphics.fill(this.panelX + 1, this.panelY + 1, this.panelX + this.panelW - 1, this.panelY + HEADER_H, 0xFF172030);
         graphics.fill(this.panelX + 1, this.panelY + HEADER_H, this.panelX + this.panelW - 1, this.panelY + HEADER_H + 1, 0x80C8A458);
-        graphics.drawString(this.font, "✦ 图例与图层管理", this.panelX + 10, this.panelY + 7, 0xFFFFF4D6, true);
-        graphics.drawString(this.font, "原模组标记 · 探索图例 · 顺序与分组", this.panelX + 10, this.panelY + 19, 0xFF8EA2BE, false);
+        graphics.drawString(this.font, "✦ 图例与图层", this.panelX + 10, this.panelY + 11, 0xFFFFF4D6, true);
 
         // Left Tree Panel
         drawFramedPanel(graphics, this.treeX, this.treeY, this.treeW, this.treeH, 0xE60C111B, 0x604D607C);
@@ -421,16 +421,15 @@ public final class LegendLayersScreen extends Screen {
 
         // Collapse caret
         String caret = folder.collapsed ? "▶" : "▼";
-        graphics.drawString(this.font, caret, x + 7, y + 7, 0xFFAEC0D8, false);
+        graphics.drawString(this.font, caret, x + 6, y + 7, 0xFFAEC0D8, false);
 
-        // Eye toggle
-        int eyeColor = folder.visible ? 0xFF56E3C6 : 0xFF5D6676;
-        graphics.drawString(this.font, folder.visible ? "◉" : "○", x + 19, y + 7, eyeColor, false);
+        // Mini Jade-style pill toggle switch (20x10)
+        drawMiniSwitch(graphics, x + 17, y + 6, folder.visible, folder.visible);
 
         // Name + count
         int childCount = this.cfg.layersInFolderTopFirst(folder.id).size();
-        graphics.drawString(this.font, folder.name, x + 33, y + 7, folder.visible ? 0xFFF2E9D2 : 0xFF7D8696, true);
-        graphics.drawString(this.font, "(" + childCount + ")", x + 37 + this.font.width(folder.name), y + 7, 0xFF7C8EA6, false);
+        graphics.drawString(this.font, folder.name, x + 41, y + 7, folder.visible ? 0xFFF2E9D2 : 0xFF7D8696, true);
+        graphics.drawString(this.font, "(" + childCount + ")", x + 45 + this.font.width(folder.name), y + 7, 0xFF7C8EA6, false);
 
         // Right mini up/down buttons
         int btnX = x + w - 30;
@@ -453,16 +452,15 @@ public final class LegendLayersScreen extends Screen {
             drawBorder(graphics, x + 6, y + 1, w - 6, h - 2, 0xFF58D4FF);
         }
 
-        // Eye toggle
-        int eyeColor = effVis ? 0xFF56E3C6 : (layer.visible ? 0xFF8C7B48 : 0xFF505968);
-        graphics.drawString(this.font, layer.visible ? "◉" : "○", x + 11, y + 8, eyeColor, false);
+        // Mini Jade-style pill toggle switch (20x10)
+        drawMiniSwitch(graphics, x + 10, y + 7, layer.visible, effVis);
 
         // 16x16 Legend Icon Preview
-        drawLegendSwatch(graphics, layer.iconKind, x + 26, y + 4, 16, effVis);
+        drawLegendSwatch(graphics, layer.iconKind, x + 34, y + 4, 16, effVis);
 
         // Layer Name
         int nameColor = effVis ? 0xFFF0F4FA : 0xFF6F7A8C;
-        graphics.drawString(this.font, trimText(layer.name, 13), x + 46, y + 8, nameColor, false);
+        graphics.drawString(this.font, trimText(layer.name, 11), x + 54, y + 8, nameColor, false);
 
         // Source pill + Z-order badge
         int pillRight = x + w - 34;
@@ -549,10 +547,10 @@ public final class LegendLayersScreen extends Screen {
                                 this.cfg.moveFolder(f.id, -1);
                             } else if (mouseX >= btnX + 13 && mouseX <= btnX + 27) {
                                 this.cfg.moveFolder(f.id, 1);
-                            } else if (mouseX >= listX + 4 && mouseX < listX + 18) {
+                            } else if (mouseX >= listX + 4 && mouseX < listX + 16) {
                                 f.collapsed = !f.collapsed;
                                 MapLayerConfig.save();
-                            } else if (mouseX >= listX + 18 && mouseX < listX + 32) {
+                            } else if (mouseX >= listX + 16 && mouseX < listX + 38) {
                                 this.cfg.setFolderVisible(f.id, !f.visible);
                             } else {
                                 this.selectedLayerId = null;
@@ -564,7 +562,7 @@ public final class LegendLayersScreen extends Screen {
                                 this.cfg.moveLayerZ(l.id, 1);
                             } else if (mouseX >= btnX + 13 && mouseX <= btnX + 27) {
                                 this.cfg.moveLayerZ(l.id, -1);
-                            } else if (mouseX >= listX + 8 && mouseX < listX + 24) {
+                            } else if (mouseX >= listX + 8 && mouseX < listX + 32) {
                                 this.cfg.setLayerVisible(l.id, !l.visible);
                             } else {
                                 this.selectedFolderId = null;
@@ -669,6 +667,17 @@ public final class LegendLayersScreen extends Screen {
             return text == null ? "" : text;
         }
         return text.substring(0, Math.max(1, maxChars - 1)) + "…";
+    }
+
+    private static void drawMiniSwitch(GuiGraphics g, int x, int y, boolean on, boolean effective) {
+        int w = 20, h = 10;
+        int track = !on ? 0xFF434C5C : (effective ? 0xFF26B882 : 0xFF8C7B48);
+        int border = !on ? 0xFF5D687B : (effective ? 0xFF4CE0A8 : 0xFFB09B5A);
+        g.fill(x + 1, y, x + w - 1, y + h, border);
+        g.fill(x, y + 1, x + w, y + h - 1, border);
+        g.fill(x + 1, y + 1, x + w - 1, y + h - 1, track);
+        int kx = on ? (x + w - 8) : (x + 2);
+        g.fill(kx, y + 2, kx + 6, y + 8, 0xFFF5F8FC);
     }
 
     private static void playClick() {

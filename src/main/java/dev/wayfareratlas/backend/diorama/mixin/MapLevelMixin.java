@@ -276,10 +276,21 @@ public abstract class MapLevelMixin implements MapLevelBridge {
 
     @Inject(method = "loadSaved(Ldev/diorama/bake/TileKey;Ldev/diorama/data/TileStore;)V", at = @At("HEAD"), cancellable = true, remap = false)
     private void der$filterSavedTileLoad(TileKey key, TileStore store, CallbackInfo ci) {
-        int forcedLod = WayfarerClientConfig.get().devForcedLod;
+        WayfarerClientConfig cfg = WayfarerClientConfig.get();
+        int forcedLod = cfg.devForcedLod;
         if (forcedLod >= 0 && !key.isCave() && key.lod() != forcedLod) {
             ci.cancel();
             return;
+        }
+        // In dev fog-off mode, allow direct zero-spoiler preview of tiles baked into hidden prebaked/
+        if (cfg.devDisableFog && store == this.store && !key.isCave()) {
+            dev.wayfareratlas.backend.diorama.SilentPrebakeManager pre =
+                dev.wayfareratlas.backend.diorama.SilentPrebakeManager.active();
+            if (pre != null && pre.hasPrebakedTile(key) && pre.prebakedStore() != store) {
+                this.loadSaved(key, pre.prebakedStore());
+                ci.cancel();
+                return;
+            }
         }
         if (!this.der$isTileAllowedByExploration(key)) {
             this.emptyTiles.add(key);

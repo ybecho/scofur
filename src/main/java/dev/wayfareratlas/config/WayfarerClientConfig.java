@@ -7,7 +7,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import net.fabricmc.loader.api.FabricLoader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -88,6 +90,119 @@ public final class WayfarerClientConfig {
     public boolean showPauseMenuButton = false;
     public List<String> codexBookNames = new ArrayList<>(List.of("Wayfarer's Codex", "旅者行记"));
 
+    // --- RPG Minimap Immersion (inspired by diorama-extras) ---
+    /** When true, minimap only renders while the player carries a Wayfarer's Codex book in inventory. */
+    public boolean minimapRequireCodex = false;
+    /** When true, hides the minimap automatically while the F3 debug screen is open. */
+    public boolean minimapHideOnF3 = true;
+
+    // --- Fullscreen Map Adaptive Button Grid Layout ---
+    public boolean customMapButtonLayout = true;
+    public Map<String, MapButtonSlot> mapButtons = defaultMapButtons();
+
+    public static final class MapButtonSlot {
+        public boolean visible;
+        /** "RIGHT" (bottom-right grid) or "LEFT" (bottom-left grid). */
+        public String corner;
+        public int order;
+
+        public MapButtonSlot() {
+            this(true, "RIGHT", 0);
+        }
+
+        public MapButtonSlot(boolean visible, String corner, int order) {
+            this.visible = visible;
+            this.corner = corner;
+            this.order = order;
+        }
+    }
+
+    public static final String[] MAP_BUTTON_IDS = {
+        "recenter", "facing", "zoomOut", "dayNight", "zoomIn", "legend", "draw", "export", "dimension", "go"
+    };
+
+    public static Map<String, MapButtonSlot> defaultMapButtons() {
+        Map<String, MapButtonSlot> m = new LinkedHashMap<>();
+        // Bottom-right 2-column grid (filled bottom-to-top, outer-to-inner)
+        m.put("recenter",  new MapButtonSlot(true, "RIGHT", 0));
+        m.put("facing",    new MapButtonSlot(true, "RIGHT", 1));
+        m.put("zoomOut",   new MapButtonSlot(true, "RIGHT", 2));
+        m.put("dayNight",  new MapButtonSlot(true, "RIGHT", 3));
+        m.put("zoomIn",    new MapButtonSlot(true, "RIGHT", 4));
+        m.put("legend",    new MapButtonSlot(true, "RIGHT", 5));
+        m.put("draw",      new MapButtonSlot(true, "RIGHT", 6));
+        m.put("export",    new MapButtonSlot(true, "RIGHT", 7));
+        // Bottom-left 2-column grid
+        m.put("dimension", new MapButtonSlot(true, "LEFT", 0));
+        m.put("go",        new MapButtonSlot(true, "LEFT", 1));
+        return m;
+    }
+
+    public MapButtonSlot buttonSlot(String id) {
+        if (this.mapButtons == null) {
+            this.mapButtons = defaultMapButtons();
+        }
+        MapButtonSlot slot = this.mapButtons.get(id);
+        if (slot == null) {
+            slot = defaultMapButtons().getOrDefault(id, new MapButtonSlot(true, "RIGHT", 99));
+            this.mapButtons.put(id, slot);
+        }
+        return slot;
+    }
+
+    /** Resets one config category tab back to factory defaults (0..5). */
+    public void resetTabDefaults(int tab) {
+        WayfarerClientConfig def = new WayfarerClientConfig();
+        switch (tab) {
+            case 0 -> { // Explore & Map + Minimap Immersion
+                this.enabled = def.enabled;
+                this.radiusChunks = def.radiusChunks;
+                this.circular = def.circular;
+                this.allowExploredUpdates = def.allowExploredUpdates;
+                this.heatmapEnabled = def.heatmapEnabled;
+                this.heatmapOpacity = def.heatmapOpacity;
+                this.showRegionBorderLines = def.showRegionBorderLines;
+                this.showRegionNameWatermarks = def.showRegionNameWatermarks;
+                this.minimapRequireCodex = def.minimapRequireCodex;
+                this.minimapHideOnF3 = def.minimapHideOnF3;
+            }
+            case 1 -> { // VRAM & LOD
+                this.cacheOptimizeEnabled = def.cacheOptimizeEnabled;
+                this.pinnedMinLod = def.pinnedMinLod;
+                this.maxStreamingTiles = def.maxStreamingTiles;
+                this.gpuTextureCompression = def.gpuTextureCompression;
+                this.gpuCompressOverviewOnly = def.gpuCompressOverviewOnly;
+                this.autoSafetyGuard = def.autoSafetyGuard;
+            }
+            case 2 -> { // Regions & Cinematic
+                this.regionSystemEnabled = def.regionSystemEnabled;
+                this.smoothRegionBorderMask = def.smoothRegionBorderMask;
+                this.backgroundPrebakeEnabled = def.backgroundPrebakeEnabled;
+                this.prebakeInWorldSave = def.prebakeInWorldSave;
+                this.unlockCinematicEnabled = def.unlockCinematicEnabled;
+                this.interceptFirstFunctionWarp = def.interceptFirstFunctionWarp;
+            }
+            case 3 -> { // Codex
+                this.uncompletedSpoilerMode = def.uncompletedSpoilerMode;
+                this.revealLockedIcons = def.revealLockedIcons;
+                this.coordinateDisplayMode = def.coordinateDisplayMode;
+                this.showFoundLocation = def.showFoundLocation;
+                this.showInventoryButton = def.showInventoryButton;
+                this.showPauseMenuButton = def.showPauseMenuButton;
+            }
+            case 4 -> { // Map Button Layout
+                this.customMapButtonLayout = def.customMapButtonLayout;
+                this.mapButtons = defaultMapButtons();
+            }
+            case 5 -> { // Dev
+                this.devDisableFog = false;
+                this.devForcedLod = -1;
+            }
+            default -> {}
+        }
+        save();
+    }
+
     public static WayfarerClientConfig get() {
         if (instance == null) {
             load();
@@ -135,6 +250,19 @@ public final class WayfarerClientConfig {
         if (this.coordinateDisplayMode == null) this.coordinateDisplayMode = "HIDDEN";
         if (this.codexBookNames == null || this.codexBookNames.isEmpty()) {
             this.codexBookNames = new ArrayList<>(List.of("Wayfarer's Codex", "旅者行记"));
+        }
+        if (this.mapButtons == null) {
+            this.mapButtons = defaultMapButtons();
+        } else {
+            Map<String, MapButtonSlot> defaults = defaultMapButtons();
+            for (Map.Entry<String, MapButtonSlot> e : defaults.entrySet()) {
+                MapButtonSlot cur = this.mapButtons.get(e.getKey());
+                if (cur == null) {
+                    this.mapButtons.put(e.getKey(), e.getValue());
+                } else if (!"LEFT".equals(cur.corner) && !"RIGHT".equals(cur.corner)) {
+                    cur.corner = e.getValue().corner;
+                }
+            }
         }
     }
 

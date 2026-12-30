@@ -56,7 +56,10 @@ public final class ClientRegionUnlockHandler {
 
         ExploreEvents.fireClientRegionUnlocked(dimension, region, customAnchor, newlyUnlocked);
 
-        if (playCinematic && WayfarerClientConfig.get().unlockCinematicEnabled) {
+        boolean willPlayCinematic = playCinematic && WayfarerClientConfig.get().unlockCinematicEnabled;
+        dev.wayfareratlas.cinematic.MapRevealOverlayRenderer.triggerFogReveal(region, customAnchor, willPlayCinematic);
+
+        if (willPlayCinematic) {
             UnlockCinematicController.start(region, customAnchor);
         }
 

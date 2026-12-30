@@ -93,6 +93,7 @@ public final class SilentPrebakeManager {
     private final SavedChunkSource chunkSource;
 
     private final Set<TileKey> bakedKeys = ConcurrentHashMap.newKeySet();
+    private final Set<TileKey> batchBakedKeys = ConcurrentHashMap.newKeySet();
     private final ConcurrentLinkedQueue<TileKey> urgentQueue = new ConcurrentLinkedQueue<>();
     private final Set<TileKey> urgentEnqueued = ConcurrentHashMap.newKeySet();
     private final Set<TileKey> pendingOverviewRefresh = ConcurrentHashMap.newKeySet();
@@ -112,6 +113,20 @@ public final class SilentPrebakeManager {
     private volatile boolean progressDirty;
     private volatile int bakedThisSession;
     private volatile int totalPlanned;
+
+    // --- One-Click Batch LOD Prebaker state ---
+    private final ConcurrentLinkedQueue<TileKey> batchQueue = new ConcurrentLinkedQueue<>();
+    private final AtomicInteger batchActiveWorkers = new AtomicInteger();
+    private final AtomicInteger batchCompleted = new AtomicInteger();
+    private final AtomicInteger batchFreshlyBaked = new AtomicInteger();
+    private volatile int batchTargetLod = 3;
+    private volatile int batchTotal = 0;
+    private volatile int batchSkippedExisting = 0;
+    private volatile boolean batchRunning = false;
+    private volatile boolean batchPaused = false;
+    private volatile boolean batchCancelled = false;
+    private volatile long batchStartMs = 0L;
+    private volatile String batchStatusMessage = "空闲 · 可一键预烘焙任意 LOD 到隐藏缓存池";
 
     private SilentPrebakeManager(
         ClientLevel level,
@@ -237,6 +252,246 @@ public final class SilentPrebakeManager {
 
     public int totalPlannedCount() {
         return this.totalPlanned;
+    }
+
+    /** O(1) render-thread-safe check whether {@code key} is ready inside {@code prebakedStore}. */
+    public boolean hasPrebakedTile(TileKey key) {
+        return key != null && (this.bakedKeys.contains(key) || this.batchBakedKeys.contains(key));
+    }
+
+    /** Returns live progress snapshot of the one-click all-regions LOD prebaker. */
+    public dev.wayfareratlas.api.MapBackend.PrebakeStatus batchPrebakeStatus() {
+        int done = this.batchCompleted.get();
+        int total = this.batchTotal;
+        int fresh = this.batchFreshlyBaked.get();
+        double rate = 0.0;
+        long eta = -1L;
+        if (this.batchRunning && !this.batchPaused && this.batchStartMs > 0L) {
+            double elapsedSec = Math.max(0.5, (System.currentTimeMillis() - this.batchStartMs) / 1000.0);
+            rate = fresh / elapsedSec;
+            int rem = Math.max(0, total - done);
+            if (rate > 0.05) {
+                eta = Math.round(rem / rate);
+            }
+        }
+        return new dev.wayfareratlas.api.MapBackend.PrebakeStatus(
+            true,
+            this.batchRunning,
+            this.batchPaused,
+            this.batchTargetLod,
+            done,
+            total,
+            this.batchSkippedExisting,
+            rate,
+            eta,
+            this.urgentThreadCount,
+            this.batchStatusMessage
+        );
+    }
+
+    /**
+     * Starts a multi-threaded one-click prebake of all regions at {@code targetLod} into the hidden
+     * {@code prebaked/} TileStore (and automatically rebuilds parent overview levels {@code targetLod+1..11}).
+     */
+    public boolean startBatchLodPrebake(int targetLod) {
+        if (this.stopLatch.getCount() == 0) {
+            return false;
+        }
+        if (this.batchRunning) {
+            this.batchPaused = false;
+            return true;
+        }
+        RegionGridIndex index = RegionRegistry.indexFor(this.dimension);
+        if (index.isEmpty()) {
+            this.batchStatusMessage = "当前维度无已加载区域，请先配置区域 JSON";
+            return false;
+        }
+
+        int lod = Math.max(0, Math.min(6, targetLod));
+        this.batchTargetLod = lod;
+        this.batchPaused = false;
+        this.batchCancelled = false;
+        this.batchQueue.clear();
+        this.batchCompleted.set(0);
+        this.batchFreshlyBaked.set(0);
+        this.batchTotal = 0;
+        this.batchSkippedExisting = 0;
+        this.batchStartMs = System.currentTimeMillis();
+        this.batchRunning = true;
+        this.batchStatusMessage = "正在扫描所有区域的 LOD " + lod + " 瓦片范围…";
+
+        this.catchUpPool.execute(() -> {
+            try {
+                int minY = this.map.minY();
+                int maxY = this.map.maxY();
+                Set<TileKey> allKeys = new HashSet<>();
+                for (RegionGridIndex.CompiledRegion region : index.regions()) {
+                    allKeys.addAll(PrebakedTileMerger.tileKeysForRegionAtLod(region, minY, maxY, lod));
+                }
+                if (allKeys.isEmpty() || this.batchCancelled || this.stopLatch.getCount() == 0) {
+                    this.batchRunning = false;
+                    this.batchStatusMessage = "未找到可烘焙瓦片";
+                    return;
+                }
+
+                Set<TileKey> alreadyOnDisk = this.prebakedStore.saved(lod);
+                this.batchBakedKeys.addAll(alreadyOnDisk);
+                List<TileKey> todo = new ArrayList<>(allKeys.size());
+                int skipped = 0;
+                for (TileKey k : allKeys) {
+                    if (alreadyOnDisk.contains(k) || (lod == 0 && this.bakedKeys.contains(k))) {
+                        skipped++;
+                    } else {
+                        todo.add(k);
+                    }
+                }
+                this.batchTotal = allKeys.size();
+                this.batchSkippedExisting = skipped;
+                this.batchCompleted.set(skipped);
+
+                if (todo.isEmpty()) {
+                    this.batchStatusMessage = "LOD " + lod + " 全部 " + allKeys.size() + " 张瓦片已存在于缓存池，正在校验上层概览…";
+                    try {
+                        this.prebakedStore.catchUp();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    this.batchRunning = false;
+                    this.batchStatusMessage = "LOD " + lod + " 已全部就绪 (" + allKeys.size() + " 张，断点跳过)";
+                    return;
+                }
+
+                // Sort radially outward from viewer or map origin
+                Entity viewer = MapSession.viewer();
+                double units = (double) Projection.TILE_UNITS * (1 << lod);
+                double refU = viewer != null ? Projection.u(viewer.getX(), viewer.getZ()) / units : 0.0;
+                double refV = viewer != null ? Projection.v(viewer.getX(), viewer.getY(), viewer.getZ()) / units : 0.0;
+                todo.sort(Comparator.comparingDouble(k -> {
+                    double du = (k.tileU() + 0.5) - refU;
+                    double dv = (k.tileV() + 0.5) - refV;
+                    return du * du + dv * dv;
+                }));
+
+                this.batchQueue.addAll(todo);
+                this.batchStartMs = System.currentTimeMillis();
+                this.batchStatusMessage = "正在烘焙 LOD " + lod + " (" + this.urgentThreadCount + " 线程并发)…";
+                LOGGER.info(
+                    "[Wayfarer Atlas] Starting batch LOD {} prebake: {} total ({} cached, {} to bake) across {} threads",
+                    lod, allKeys.size(), skipped, todo.size(), this.urgentThreadCount
+                );
+                this.launchBatchWorkers();
+            } catch (Throwable t) {
+                this.batchRunning = false;
+                this.batchStatusMessage = "预烘焙初始化失败: " + t.getMessage();
+                LOGGER.warn("[Wayfarer Atlas] Batch LOD prebake planning failed", t);
+            }
+        });
+        return true;
+    }
+
+    public void togglePauseBatchPrebake() {
+        if (!this.batchRunning) {
+            return;
+        }
+        this.batchPaused = !this.batchPaused;
+        this.batchStatusMessage = this.batchPaused
+            ? "已暂停 LOD " + this.batchTargetLod + " 预烘焙"
+            : "继续烘焙 LOD " + this.batchTargetLod + "…";
+    }
+
+    public void cancelBatchPrebake() {
+        if (!this.batchRunning) {
+            return;
+        }
+        this.batchCancelled = true;
+        this.batchPaused = false;
+        this.batchQueue.clear();
+        this.batchStatusMessage = "已取消（已烘完瓦片已保留，可断点续烘）";
+    }
+
+    private void launchBatchWorkers() {
+        while (this.batchActiveWorkers.get() < this.urgentThreadCount && !this.batchQueue.isEmpty()) {
+            if (this.batchActiveWorkers.incrementAndGet() > this.urgentThreadCount) {
+                this.batchActiveWorkers.decrementAndGet();
+                break;
+            }
+            this.urgentPool.execute(this::runBatchWorker);
+        }
+    }
+
+    private void runBatchWorker() {
+        try {
+            while (this.stopLatch.getCount() > 0 && !this.batchCancelled) {
+                if (this.batchPaused) {
+                    if (this.sleep(200L)) {
+                        break;
+                    }
+                    continue;
+                }
+                if (HardwareProfiler.isHeapUnderPressure() || this.prebakedStore.unwrittenTiles() > 48) {
+                    if (this.sleep(120L)) {
+                        break;
+                    }
+                    continue;
+                }
+                TileKey next = this.batchQueue.poll();
+                if (next == null) {
+                    break;
+                }
+                BlockLooks looks = BlockLooks.get();
+                if (looks == null) {
+                    this.batchQueue.add(next);
+                    if (this.sleep(250L)) {
+                        break;
+                    }
+                    continue;
+                }
+                TileImage img = this.bakeSingleTileImage(next, looks);
+                if (img != null) {
+                    this.batchBakedKeys.add(next);
+                    if (next.lod() == 0) {
+                        this.bakedKeys.add(next);
+                        this.progressDirty = true;
+                    }
+                }
+                this.batchFreshlyBaked.incrementAndGet();
+                this.batchCompleted.incrementAndGet();
+            }
+        } catch (Throwable t) {
+            if (this.stopLatch.getCount() > 0) {
+                LOGGER.warn("[Wayfarer Atlas] Batch LOD worker error", t);
+            }
+        } finally {
+            int rem = this.batchActiveWorkers.decrementAndGet();
+            if (rem <= 0 && (this.batchQueue.isEmpty() || this.batchCancelled || this.stopLatch.getCount() == 0)) {
+                boolean cancelled = this.batchCancelled;
+                int lod = this.batchTargetLod;
+                int done = this.batchCompleted.get();
+                int total = this.batchTotal;
+                this.saveProgressIfDirty();
+                if (this.stopLatch.getCount() > 0) {
+                    this.batchStatusMessage = cancelled
+                        ? "已停止（已完成 " + done + "/" + total + "，正在刷盘…）"
+                        : "正在生成上层概览 LOD " + (lod + 1) + "..11 并刷盘…";
+                    this.catchUpPool.execute(() -> {
+                        try {
+                            this.prebakedStore.catchUp();
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        } finally {
+                            this.batchRunning = false;
+                            this.batchPaused = false;
+                            this.batchStatusMessage = cancelled
+                                ? "已取消 (" + done + "/" + total + " 已保存)"
+                                : "完成！LOD " + lod + " 及上层概览共就绪 " + done + "/" + total + " 张";
+                            LOGGER.info("[Wayfarer Atlas] Batch LOD {} prebake finished: {}/{} (cancelled={})", lod, done, total, cancelled);
+                        }
+                    });
+                } else {
+                    this.batchRunning = false;
+                }
+            }
+        }
     }
 
     /** Convenience overload prioritizing tiles without a specific region anchor. */
@@ -445,8 +700,8 @@ public final class SilentPrebakeManager {
                     }
                     continue;
                 }
-                // Yield CPU to urgent parallel workers whenever an unlock burst is active
-                if (!this.urgentQueue.isEmpty() || this.activeUrgentWorkers.get() > 0) {
+                // Yield CPU to urgent unlock or batch LOD prebake workers
+                if (!this.urgentQueue.isEmpty() || this.activeUrgentWorkers.get() > 0 || this.batchRunning) {
                     if (this.sleep(250L)) {
                         break;
                     }
@@ -567,10 +822,13 @@ public final class SilentPrebakeManager {
             int[] savedSpots = existing == null ? null : existing.spots();
 
             TileImage img = TileBaker.bake(
-                key, source, looks, null, this.map.fogOfWar(), savedPixels, savedLight, savedSpots, null
+                key, source, looks, null, this.map.fogOfWar(),
+                savedPixels, savedLight, key.lod() == 0 ? savedSpots : null, null
             );
-            int[] spots = TileSpots.pick(img, source, looks, this.map.fogOfWar(), savedSpots);
-            img = img.withSpots(spots);
+            if (key.lod() == 0) {
+                int[] spots = TileSpots.pick(img, source, looks, this.map.fogOfWar(), savedSpots);
+                img = img.withSpots(spots);
+            }
             this.prebakedStore.baked(img);
             return img;
         } catch (BlockLooks.StatesRenumbered e) {
