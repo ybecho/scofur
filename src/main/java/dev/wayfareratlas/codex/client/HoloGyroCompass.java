@@ -41,6 +41,7 @@ public final class HoloGyroCompass {
     private static float smoothCloseBlend = 0.0f;
     private static long lastFrameNs = 0L;
     private static String lastLabel = "";
+    private static String lastTrackedKey = "";
     private static boolean lastIsNav = true;
     private static double lastDist = 0.0;
     private static String lastDistText = "";
@@ -75,9 +76,12 @@ public final class HoloGyroCompass {
 
         double dirX = 0.0, dirY = 0.0, dirZ = 0.0;
         boolean crossDim = false;
+        String activeKey = "";
         if (navActive) {
             lastIsNav = true;
             lastLabel = WayfarerAtlasClientMod.getNavLabel();
+            activeKey = "nav:" + WayfarerAtlasClientMod.getNavTargetId()
+                + ":" + WayfarerAtlasClientMod.getNavX() + "," + WayfarerAtlasClientMod.getNavZ();
             String curDim = mc.level.dimension().location().toString();
             String navDim = WayfarerAtlasClientMod.getNavDimension();
             if (navDim != null && !navDim.isBlank() && !navDim.equals(curDim)) {
@@ -100,11 +104,37 @@ public final class HoloGyroCompass {
         } else if (radarActive) {
             lastIsNav = false;
             lastLabel = WayfarerAtlasClientMod.getRadarLabel();
-            lastDist = WayfarerAtlasClientMod.getRadarDist();
-            lastDistText = Math.max(1, (int) Math.round(lastDist)) + "m";
-            dirX = WayfarerAtlasClientMod.getRadarDirX();
-            dirY = WayfarerAtlasClientMod.getRadarDirY();
-            dirZ = WayfarerAtlasClientMod.getRadarDirZ();
+            if (WayfarerAtlasClientMod.hasRadarTargetPos()) {
+                // Live 60-FPS client distance & vector computation (0 extra server/network cost!)
+                int rx = WayfarerAtlasClientMod.getRadarTargetX();
+                int ry = WayfarerAtlasClientMod.getRadarTargetY();
+                int rz = WayfarerAtlasClientMod.getRadarTargetZ();
+                activeKey = "radar:" + rx + "," + ry + "," + rz;
+                double dx = (rx + 0.5) - mc.player.getX();
+                double dy = (ry + 0.5) - (mc.player.getY() + 1.2);
+                double dz = (rz + 0.5) - mc.player.getZ();
+                double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+                lastDist = dist;
+                lastDistText = Math.max(1, (int) Math.round(dist)) + "m";
+                if (dist > 1e-4) {
+                    dirX = dx / dist;
+                    dirY = dy / dist;
+                    dirZ = dz / dist;
+                }
+            } else {
+                activeKey = "radar:" + lastLabel;
+                lastDist = WayfarerAtlasClientMod.getRadarDist();
+                lastDistText = Math.max(1, (int) Math.round(lastDist)) + "m";
+                dirX = WayfarerAtlasClientMod.getRadarDirX();
+                dirY = WayfarerAtlasClientMod.getRadarDirY();
+                dirZ = WayfarerAtlasClientMod.getRadarDirZ();
+            }
+        }
+
+        // Reset angle interpolation cleanly when switching between targets
+        if (!activeKey.isEmpty() && !activeKey.equals(lastTrackedKey)) {
+            lastTrackedKey = activeKey;
+            hasInitAngles = false;
         }
 
         // Relative yaw (0 = straight ahead, +PI/2 = right, -PI/2 = left) & vertical sin(pitch)
@@ -131,6 +161,9 @@ public final class HoloGyroCompass {
             while (dYaw < -(float) Math.PI) dYaw += (float) (Math.PI * 2.0);
             float k = Math.min(1.0f, dt * 13.0f);
             smoothYaw += dYaw * k;
+            // Wrap smoothYaw back into [-PI, PI] so turning 360° or switching targets NEVER pins it!
+            while (smoothYaw > (float) Math.PI) smoothYaw -= (float) (Math.PI * 2.0);
+            while (smoothYaw < -(float) Math.PI) smoothYaw += (float) (Math.PI * 2.0);
             smoothSinPitch += (targetSinPitch - smoothSinPitch) * k;
         }
 
@@ -228,11 +261,13 @@ public final class HoloGyroCompass {
             float hUp = barH * upRatio;
             float hDn = barH * (1.0f - upRatio);
 
-            b.rect(bx - barW * 0.5f, baseY - hUp, bx + barW * 0.5f, baseY + hDn, (a << 24) | rgb);
+            // Rounded capsule waveform bar (body + smoothly tapered top/bottom pill caps)
+            drawRoundedBar(b, bx, baseY - hUp, baseY + hDn, barW * 0.5f, (a << 24) | rgb);
             if (gauss > 0.55f && pocket > 0.5f) {
                 float tipY = smoothSinPitch >= 0.0f ? (baseY - hUp) : (baseY + hDn);
                 int tipCol = (Math.round(230 * easeU) << 24) | 0xF8FDFF;
-                b.rect(bx - barW * 0.5f, tipY - 0.7f, bx + barW * 0.5f, tipY + 0.7f, tipCol);
+                float capR = barW * 0.45f;
+                b.quad(bx, tipY - capR, bx + capR, tipY, bx, tipY + capR, bx - capR, tipY, tipCol);
             }
         }
 
@@ -289,12 +324,34 @@ public final class HoloGyroCompass {
         }
     }
 
+    /** Draws a sleek rounded-capsule vertical bar (middle body + tapered pill caps) in 1 batch. */
+    private static void drawRoundedBar(UiStyle.StarBatch b, float cx, float yTop, float yBot, float halfW, int argb) {
+        float h = yBot - yTop;
+        if (h <= 0.4f) return;
+        float cap = Math.min(halfW * 1.15f, h * 0.42f);
+        float innerW = halfW * 0.45f;
+        // Center body
+        if (h > cap * 2.0f) {
+            b.rect(cx - halfW, yTop + cap, cx + halfW, yBot - cap, argb);
+        }
+        // Top rounded cap (tapered trapezoid)
+        b.quad(cx - innerW, yTop, cx + innerW, yTop, cx + halfW, yTop + cap, cx - halfW, yTop + cap, argb);
+        // Bottom rounded cap (tapered trapezoid)
+        b.quad(cx - halfW, yBot - cap, cx + halfW, yBot - cap, cx + innerW, yBot, cx - innerW, yBot, argb);
+    }
+
+    /** Draws a needle-sharp pointed holographic chevron using 2 tapered wing quads (zero blunt corners!). */
     private static void drawChevron(UiStyle.StarBatch b, float cx, float cy, float dirSign,
                                     float halfW, float tipH, float thickness, int argb) {
         float tipY = cy + dirSign * tipH;
-        float wingY = cy - dirSign * (tipH * 0.35f);
-        b.line(cx - halfW, wingY, cx, tipY, thickness, argb);
-        b.line(cx + halfW, wingY, cx, tipY, thickness, argb);
+        float notchY = cy + dirSign * (tipH - thickness * 1.85f);
+        float wingOuterY = cy - dirSign * (tipH * 0.35f);
+        float wingInnerY = wingOuterY + dirSign * (thickness * 0.15f);
+        float innerWingX = Math.max(0.4f, halfW - thickness * 1.15f);
+        // Left tapered wing meeting at exact sharp tip (cx, tipY)
+        b.quad(cx, tipY, cx, notchY, cx - innerWingX, wingInnerY, cx - halfW, wingOuterY, argb);
+        // Right tapered wing meeting at exact sharp tip (cx, tipY)
+        b.quad(cx, tipY, cx + halfW, wingOuterY, cx + innerWingX, wingInnerY, cx, notchY, argb);
     }
 
     private static int lerpRgb(int c1, int c2, float t) {

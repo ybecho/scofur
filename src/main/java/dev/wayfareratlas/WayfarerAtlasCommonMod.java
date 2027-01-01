@@ -406,6 +406,9 @@ public final class WayfarerAtlasCommonMod implements ModInitializer {
                     buf.writeFloat(hit.dirX());
                     buf.writeFloat(hit.dirY());
                     buf.writeFloat(hit.dirZ());
+                    buf.writeInt(hit.targetX());
+                    buf.writeInt(hit.targetY());
+                    buf.writeInt(hit.targetZ());
                     ServerPlayNetworking.send(player, WayfarerPackets.S2C_RADAR_PULSE, buf);
                 }
             }

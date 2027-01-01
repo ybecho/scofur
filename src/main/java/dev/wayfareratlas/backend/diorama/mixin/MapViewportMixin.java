@@ -250,7 +250,7 @@ public abstract class MapViewportMixin {
             return;
         }
         // Only composite walked LOD 0 detail when zoomed in close enough for HD pixels to matter
-        if (view.zoom() < 0.25) {
+        if (view.zoom() < 0.55) {
             return;
         }
         ExploredChunkStore explored = ExploredChunkStore.active();

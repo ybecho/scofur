@@ -9,8 +9,10 @@ import net.minecraft.server.level.ServerPlayer;
  * Spatial-grid-backed proximity scanner for uncollected lore &amp; collectibles.
  */
 public final class LoreRadarScanner {
-    public record RadarHit(boolean found, double distance, int dy, String label, float dirX, float dirY, float dirZ) {
-        public static final RadarHit NONE = new RadarHit(false, 0.0, 0, "", 0f, 0f, 0f);
+    public record RadarHit(boolean found, double distance, int dy, String label,
+                           float dirX, float dirY, float dirZ,
+                           int targetX, int targetY, int targetZ) {
+        public static final RadarHit NONE = new RadarHit(false, 0.0, 0, "", 0f, 0f, 0f, 0, 0, 0);
     }
 
     private LoreRadarScanner() {}
@@ -71,7 +73,8 @@ public final class LoreRadarScanner {
             true, dist, best.y() - pby, best.label(),
             (float) (((best.x() + 0.5) - px) * inv),
             (float) (((best.y() + 0.5) - py) * inv),
-            (float) (((best.z() + 0.5) - pz) * inv)
+            (float) (((best.z() + 0.5) - pz) * inv),
+            best.x(), best.y(), best.z()
         );
     }
 }

@@ -94,6 +94,8 @@ public final class WayfarerAtlasClientMod implements ClientModInitializer {
     private static float radarDirX = 0f;
     private static float radarDirY = 0f;
     private static float radarDirZ = 0f;
+    private static boolean radarHasPos = false;
+    private static int radarTargetX = 0, radarTargetY = 0, radarTargetZ = 0;
 
     private static boolean navActive = false;
     private static String navTargetId = "";
@@ -229,6 +231,10 @@ public final class WayfarerAtlasClientMod implements ClientModInitializer {
             float dx = buf.readableBytes() >= 12 ? buf.readFloat() : 0f;
             float dyDir = buf.readableBytes() >= 8 ? buf.readFloat() : 0f;
             float dz = buf.readableBytes() >= 4 ? buf.readFloat() : 0f;
+            boolean hasPos = buf.readableBytes() >= 12;
+            int rtx = hasPos ? buf.readInt() : 0;
+            int rty = hasPos ? buf.readInt() : 0;
+            int rtz = hasPos ? buf.readInt() : 0;
             client.execute(() -> {
                 radarActive = found;
                 radarDist = dist;
@@ -237,6 +243,10 @@ public final class WayfarerAtlasClientMod implements ClientModInitializer {
                 radarDirX = dx;
                 radarDirY = dyDir;
                 radarDirZ = dz;
+                radarHasPos = found && hasPos;
+                radarTargetX = rtx;
+                radarTargetY = rty;
+                radarTargetZ = rtz;
             });
         });
 
@@ -265,6 +275,12 @@ public final class WayfarerAtlasClientMod implements ClientModInitializer {
 
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) ->
             client.execute(() -> {
+                // Clear any stale navigation or radar state from a previous world/save
+                navActive = false;
+                navTargetId = "";
+                navLabel = "";
+                radarActive = false;
+                radarHasPos = false;
                 ClientCodexCache.loadLocalCache(client);
                 Path worldDir = resolveClientWorldRoot(client);
                 CinematicThemeConfig.reload(worldDir);
@@ -591,6 +607,7 @@ public final class WayfarerAtlasClientMod implements ClientModInitializer {
     }
 
     public static boolean isNavActive() { return navActive; }
+    public static String getNavTargetId() { return navTargetId; }
     public static String getNavLabel() { return navLabel; }
     public static String getNavDimension() { return navDimension; }
     public static int getNavX() { return navX; }
@@ -603,6 +620,10 @@ public final class WayfarerAtlasClientMod implements ClientModInitializer {
     public static float getRadarDirX() { return radarDirX; }
     public static float getRadarDirY() { return radarDirY; }
     public static float getRadarDirZ() { return radarDirZ; }
+    public static boolean hasRadarTargetPos() { return radarHasPos; }
+    public static int getRadarTargetX() { return radarTargetX; }
+    public static int getRadarTargetY() { return radarTargetY; }
+    public static int getRadarTargetZ() { return radarTargetZ; }
 
     private static void tickNavigationArrival(Minecraft client) {
         if (!navActive || client == null || client.player == null || client.level == null || client.isPaused()) {

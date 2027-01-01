@@ -159,6 +159,32 @@ public final class NativePrebakePacker {
     }
 
     /** Reads and decodes a single prebaked tile from any loaded map pack zip/folder, or null if absent. */
+    private static final int PACK_TILE_CACHE_MAX = 24;
+    private static final java.util.Map<String, TileStore.Saved> PACK_TILE_LRU =
+        java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<>(32, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(java.util.Map.Entry<String, TileStore.Saved> eldest) {
+                return size() > PACK_TILE_CACHE_MAX;
+            }
+        });
+
+    /** Fast cached lookup of a pack base-map tile (avoids repeated zip reads when compositing LOD 0). */
+    public static TileStore.Saved readPackTileCached(Path worldSaveDir, String dimension, TileKey key) {
+        if (key == null || key.isCave() || key.lod() < 1 || key.lod() > 3) {
+            return null;
+        }
+        String cacheKey = safeDimKey(dimension) + ":" + key.lod() + ":" + key.tileU() + ":" + key.tileV();
+        TileStore.Saved cached = PACK_TILE_LRU.get(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
+        TileStore.Saved loaded = readPackTile(worldSaveDir, dimension, key);
+        if (loaded != null && loaded.pixels() != null) {
+            PACK_TILE_LRU.put(cacheKey, loaded);
+        }
+        return loaded;
+    }
+
     public static TileStore.Saved readPackTile(Path worldSaveDir, String dimension, TileKey key) {
         if (key == null || key.isCave() || key.lod() < 1 || key.lod() > 3) {
             return null;
