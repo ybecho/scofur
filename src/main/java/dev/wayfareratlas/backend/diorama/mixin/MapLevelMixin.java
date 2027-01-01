@@ -9,7 +9,6 @@ import dev.wayfareratlas.config.WayfarerClientConfig;
 import dev.wayfareratlas.backend.diorama.AtlasTilePolicy;
 import dev.wayfareratlas.backend.diorama.HardwareProfiler;
 import dev.wayfareratlas.backend.diorama.MapLevelBridge;
-import dev.wayfareratlas.backend.diorama.SilentPrebakeManager;
 import dev.diorama.render.MapLevel;
 import dev.diorama.render.MapTile;
 import java.util.ArrayDeque;
@@ -260,15 +259,6 @@ public abstract class MapLevelMixin implements MapLevelBridge {
         if (!AtlasTilePolicy.isLodPermitted(key)) {
             ci.cancel();
             return;
-        }
-        // In dev fog-off mode, allow direct zero-spoiler preview of tiles baked into hidden prebaked/
-        if (AtlasTilePolicy.isFogDisabled() && store == this.store && !key.isCave()) {
-            SilentPrebakeManager pre = SilentPrebakeManager.active();
-            if (pre != null && pre.hasPrebakedTile(key) && pre.prebakedStore() != store) {
-                this.loadSaved(key, pre.prebakedStore());
-                ci.cancel();
-                return;
-            }
         }
         if (!AtlasTilePolicy.isAllowedByExploration(key, this.minY, this.maxY)) {
             this.emptyTiles.add(key);

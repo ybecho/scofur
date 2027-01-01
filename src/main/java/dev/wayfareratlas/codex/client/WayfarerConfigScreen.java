@@ -4,6 +4,7 @@ import dev.wayfareratlas.WayfarerAtlasClientMod;
 import dev.wayfareratlas.api.MapBackend;
 import dev.wayfareratlas.api.MapBackendRegistry;
 import dev.wayfareratlas.config.CinematicThemeConfig;
+import dev.wayfareratlas.config.MapThemeStyle;
 import dev.wayfareratlas.config.WayfarerClientConfig;
 import dev.wayfareratlas.config.WayfarerServerConfig;
 import dev.wayfareratlas.legend.LegendLayersScreen;
@@ -53,28 +54,27 @@ import net.minecraft.world.level.storage.LevelResource;
  */
 public class WayfarerConfigScreen extends Screen {
     public static final int TAB_EXPLORE = 0;
-    public static final int TAB_LOD = 1;
-    public static final int TAB_REGION = 2;
-    public static final int TAB_CODEX = 3;
-    public static final int TAB_BUTTONS = 4;
-    public static final int TAB_DEV = 5;
+    public static final int TAB_UI = 1;
+    public static final int TAB_DEV = 2;
+
+    private static final int SUB_NONE = 0;
+    private static final int SUB_BUTTONS = 1;
+    private static final int SUB_VRAM = 2;
 
     private static final String[] TAB_LABELS = {
-        "探索",
-        "显存LOD",
-        "区域演出",
-        "行记服务",
-        "按钮布局",
+        "探索与玩法",
+        "界面与显示",
         "开发调试"
     };
 
     private static final int HEADER_H = 30;
     private static final int FOOTER_H = 32;
-    private static final int SIDEBAR_W = 78;
-    private static final int SIDEBAR_TAB_H = 22;
+    private static final int SIDEBAR_W = 84;
+    private static final int SIDEBAR_TAB_H = 24;
 
     private final Screen parent;
     private int activeTab;
+    private int subPage = SUB_NONE;
 
     // Server config working copies
     private boolean srvCodex;
@@ -85,8 +85,8 @@ public class WayfarerConfigScreen extends Screen {
     // Dev & HD-pin tab state
     private int selectedRegionIdx = 0;
     private int selectedHdRegionIdx = 0;
-    private int prebakeTargetLod = 3;
-    private boolean prebakeOverwrite = false;
+    private int packExportMinLod = 3; // 3 = 仅LOD3, 2 = LOD2~3, 1 = LOD1~3
+    private boolean packSingleRegionOnly = false;
     private boolean confirmSoftReset = false;
     private String statusBanner = "";
 
@@ -189,11 +189,10 @@ public class WayfarerConfigScreen extends Screen {
             String q = this.searchQuery.toLowerCase(java.util.Locale.ROOT);
             List<Row> all = new ArrayList<>();
             this.collectTabRows(TAB_EXPLORE, all);
-            this.collectTabRows(TAB_LOD, all);
-            this.collectTabRows(TAB_REGION, all);
-            this.collectTabRows(TAB_CODEX, all);
-            this.collectTabRows(TAB_BUTTONS, all);
+            this.collectTabRows(TAB_UI, all);
             this.collectTabRows(TAB_DEV, all);
+            this.collectSubRows(SUB_BUTTONS, all);
+            this.collectSubRows(SUB_VRAM, all);
             this.rows.add(new HeaderRow("搜索结果: \"" + this.searchQuery + "\""));
             int matched = 0;
             for (Row r : all) {
@@ -208,6 +207,10 @@ public class WayfarerConfigScreen extends Screen {
             if (matched == 0) {
                 this.rows.add(new InfoBannerRow(() -> "未找到匹配 \"" + this.searchQuery + "\" 的配置项"));
             }
+        } else if (this.subPage == SUB_BUTTONS) {
+            this.buildButtonLayoutSubRows();
+        } else if (this.subPage == SUB_VRAM) {
+            this.buildVramSubRows();
         } else {
             this.collectTabRows(this.activeTab, this.rows);
         }
@@ -217,6 +220,19 @@ public class WayfarerConfigScreen extends Screen {
         }
         this.totalContentH = h + 6;
         this.clampScroll();
+    }
+
+    private void collectSubRows(int sub, List<Row> out) {
+        List<Row> backup = new ArrayList<>(this.rows);
+        this.rows.clear();
+        if (sub == SUB_BUTTONS) {
+            this.buildButtonLayoutSubRows();
+        } else if (sub == SUB_VRAM) {
+            this.buildVramSubRows();
+        }
+        out.addAll(this.rows);
+        this.rows.clear();
+        this.rows.addAll(backup);
     }
 
     private void collectTabRows(int tab, List<Row> out) {
@@ -235,10 +251,7 @@ public class WayfarerConfigScreen extends Screen {
     private void buildRowsForTab(int tab) {
         switch (tab) {
             case TAB_EXPLORE -> buildExploreRows();
-            case TAB_LOD -> buildLodRows();
-            case TAB_REGION -> buildRegionRows();
-            case TAB_CODEX -> buildCodexRows();
-            case TAB_BUTTONS -> buildButtonLayoutRows();
+            case TAB_UI -> buildUiRows();
             case TAB_DEV -> buildDevRows();
             default -> buildExploreRows();
         }
@@ -249,10 +262,21 @@ public class WayfarerConfigScreen extends Screen {
         this.scrollY = Mth.clamp(this.scrollY, 0.0, maxScroll);
     }
 
-    // ==================== Tab 0: Explore & Map ====================
+    // ==================== Tab 0: Explore & Gameplay ====================
 
     private void buildExploreRows() {
         WayfarerClientConfig cfg = WayfarerClientConfig.get();
+
+        this.rows.add(new InfoBannerRow(() -> {
+            Path wd = resolveCurrentWorldDir();
+            List<String> packs = dev.wayfareratlas.util.MapPackLoader.discoverZipPackNames(wd);
+            int regCount = currentDimensionRegions().size();
+            String packLods = MapBackendRegistry.active().availablePackLodsSummary();
+            if (packs.isEmpty()) {
+                return "区域 " + regCount + " 个 · 底图包: " + packLods;
+            }
+            return "地图包(" + packs.size() + ") · 区域 " + regCount + " 个 · " + packLods;
+        }));
 
         this.rows.add(new HeaderRow("探索规则"));
         this.rows.add(new ToggleRow(
@@ -285,7 +309,138 @@ public class WayfarerConfigScreen extends Screen {
             v -> { cfg.allowExploredUpdates = v; WayfarerClientConfig.save(); }
         ));
 
-        this.rows.add(new HeaderRow("地图辅助与图例"));
+        this.rows.add(new HeaderRow("区域与地图包底图"));
+        this.rows.add(new ToggleRow(
+            "区域解锁系统",
+            "启用基于多边形的区域迷雾与开塔解锁点亮机制。",
+            () -> cfg.regionSystemEnabled,
+            v -> { cfg.regionSystemEnabled = v; WayfarerClientConfig.save(); }
+        ));
+        this.rows.add(new ToggleRow(
+            "边界柔雾羽化",
+            "解锁区域时向外延拓 32 格做平滑柔雾羽化，消除 16 格锯齿；相邻解锁区无缝融合。",
+            () -> cfg.smoothRegionBorderMask,
+            v -> { cfg.smoothRegionBorderMask = v; WayfarerClientConfig.save(); }
+        ));
+        this.rows.add(new CycleRow(
+            "底图精度 (地图包)",
+            "选择开塔解锁后从地图包读取的静态底图层级。已解锁区域跑图时自动截止于底图层下方（如选 LOD 3 则实时渲染 LOD 0~2），绝不重复覆盖。",
+            () -> switch (cfg.packBaseMapLod) {
+                case 1 -> "LOD 1 (超清 · 实时仅LOD0)";
+                case 2 -> "LOD 2 (高清 · 实时LOD0~1)";
+                default -> "LOD 3 (轻量 · 实时LOD0~2)";
+            },
+            () -> {
+                cfg.packBaseMapLod = cfg.packBaseMapLod >= 3 ? 1 : cfg.packBaseMapLod + 1;
+                WayfarerClientConfig.save();
+                MapBackendRegistry.active().applyCacheSettingsNow();
+            },
+            () -> {
+                cfg.packBaseMapLod = cfg.packBaseMapLod <= 1 ? 3 : cfg.packBaseMapLod - 1;
+                WayfarerClientConfig.save();
+                MapBackendRegistry.active().applyCacheSettingsNow();
+            }
+        ));
+        this.rows.add(new ActionRow(
+            "重载全部配置包",
+            "热重载全部地图包（区域、预烘底图、行记目录、拦截器、图例标点、图标与演出主题）并刷新地图缓存。",
+            "立即重载",
+            0x3A6E9E,
+            () -> {
+                Path worldDir = resolveCurrentWorldDir();
+                RegionRegistry.reload(worldDir);
+                dev.wayfareratlas.codex.CatalogLoader.loadAll(worldDir);
+                JsonPinRegistry.reload(worldDir);
+                ExternalIconLoader.reload(worldDir);
+                CinematicThemeConfig.reload(worldDir);
+                MapBackendRegistry.active().applyCacheSettingsNow();
+                int count = currentDimensionRegions().size();
+                this.statusBanner = "热重载完成！已加载 " + count + " 个区域 · " + MapBackendRegistry.active().availablePackLodsSummary();
+                this.rebuildRows();
+            }
+        ));
+
+        this.rows.add(new HeaderRow(this.canEditServer ? "服务端模块（可编辑）" : "服务端模块（仅查看 / 需 OP）"));
+        this.rows.add(new ToggleRow(
+            "全息行记收集系统",
+            "服务端总开关：控制全服是否启用全息行记终端进度追踪与奖励。",
+            () -> this.srvCodex,
+            v -> this.srvCodex = v,
+            () -> this.canEditServer
+        ));
+        this.rows.add(new ToggleRow(
+            "文献感知雷达",
+            "服务端总开关：控制玩家靠近未收集文献/全息文本时的感应提示。",
+            () -> this.srvRadar,
+            v -> this.srvRadar = v,
+            () -> this.canEditServer
+        ));
+        this.rows.add(new ToggleRow(
+            "村民刷新面板",
+            "服务端总开关：控制交易界面内的村民交易快捷刷新面板。",
+            () -> this.srvReroll,
+            v -> this.srvReroll = v,
+            () -> this.canEditServer
+        ));
+    }
+
+    // ==================== Tab 1: UI & Visuals ====================
+
+    private void buildUiRows() {
+        WayfarerClientConfig cfg = WayfarerClientConfig.get();
+
+        this.rows.add(new HeaderRow("视觉风格主题"));
+        this.rows.add(new CycleRow(
+            "地图与界面主题",
+            "统一联动切换大地图瓦片渲染、体积云雾配色与全息行记 UI 配色（零帧率损耗，底图与实时探索完全一致）。",
+            () -> MapThemeStyle.fromId(cfg.mapTheme).displayName(),
+            () -> {
+                MapThemeStyle next = MapThemeStyle.fromId(cfg.mapTheme).prev();
+                cfg.mapTheme = next.id();
+                WayfarerClientConfig.save();
+                MapBackendRegistry.active().applyCacheSettingsNow();
+                this.statusBanner = "已切换视觉主题: " + next.displayName();
+            },
+            () -> {
+                MapThemeStyle next = MapThemeStyle.fromId(cfg.mapTheme).next();
+                cfg.mapTheme = next.id();
+                WayfarerClientConfig.save();
+                MapBackendRegistry.active().applyCacheSettingsNow();
+                this.statusBanner = "已切换视觉主题: " + next.displayName();
+            }
+        ));
+
+        this.rows.add(new HeaderRow("全屏地图显示"));
+        this.rows.add(new ActionRow(
+            "地图按钮布局",
+            "进入二级菜单自定义全屏地图左下角/右下角全部按钮的显隐、停靠角与排列顺序。",
+            "打开 →",
+            0x2D88A8,
+            () -> {
+                this.subPage = SUB_BUTTONS;
+                this.scrollY = 0.0;
+                this.rebuildRows();
+            }
+        ));
+        this.rows.add(new ActionRow(
+            "图例与图层管理",
+            "打开图例与图层二级菜单，自定义图标缩放、显隐与层级顺序。",
+            "打开 →",
+            0x2D88A8,
+            () -> Minecraft.getInstance().setScreen(new LegendLayersScreen(this))
+        ));
+        this.rows.add(new ToggleRow(
+            "区域边界线",
+            "在全屏地图上显示各区域的逻辑轮廓线与金色世界边界框。",
+            () -> cfg.showRegionBorderLines,
+            v -> { cfg.showRegionBorderLines = v; WayfarerClientConfig.save(); }
+        ));
+        this.rows.add(new ToggleRow(
+            "远景区域水印",
+            "在地图缩小至远景时，于各已解锁区域中心显示区域名称水印。",
+            () -> cfg.showRegionNameWatermarks,
+            v -> { cfg.showRegionNameWatermarks = v; WayfarerClientConfig.save(); }
+        ));
         this.rows.add(new ToggleRow(
             "停留热力图",
             "在地图上叠加记录玩家停留时长的 3D 贴地热力层。",
@@ -311,280 +466,22 @@ public class WayfarerConfigScreen extends Screen {
             },
             v -> v + "%"
         ));
-        this.rows.add(new ToggleRow(
-            "区域边界线",
-            "在全屏地图上显示各区域的青色逻辑轮廓线与金色世界边界框。",
-            () -> cfg.showRegionBorderLines,
-            v -> { cfg.showRegionBorderLines = v; WayfarerClientConfig.save(); }
-        ));
-        this.rows.add(new ToggleRow(
-            "远景区域水印",
-            "在地图缩小至远景时，于各已解锁区域中心显示区域名称水印。",
-            () -> cfg.showRegionNameWatermarks,
-            v -> { cfg.showRegionNameWatermarks = v; WayfarerClientConfig.save(); }
-        ));
-        this.rows.add(new ActionRow(
-            "图例与图层",
-            "打开图例与图层管理二级菜单，自定义图标缩放、显隐与层级顺序。",
-            "打开 →",
-            0x2D88A8,
-            () -> Minecraft.getInstance().setScreen(new LegendLayersScreen(this))
-        ));
 
-        this.rows.add(new HeaderRow("小地图沉浸规则"));
+        this.rows.add(new HeaderRow("小地图 HUD"));
         this.rows.add(new ToggleRow(
-            "携带行记显小地图",
-            "RPG 沉浸模式：仅当背包或副手携带「旅者行记」时才显示右上角小地图。",
+            "携带终端显小地图",
+            "RPG 沉浸模式：仅当背包或副手携带「全息行记终端」时才显示右上角小地图。",
             () -> cfg.minimapRequireCodex,
             v -> { cfg.minimapRequireCodex = v; WayfarerClientConfig.save(); }
         ));
         this.rows.add(new ToggleRow(
             "F3 自动隐藏小地图",
-            "按下 F3 打开调试信息界面时自动隐藏小地图，避免文字与小地图遮挡。",
+            "按下 F3 打开调试信息界面时自动隐藏小地图，避免文字遮挡。",
             () -> cfg.minimapHideOnF3,
             v -> { cfg.minimapHideOnF3 = v; WayfarerClientConfig.save(); }
         ));
-    }
 
-    // ==================== Tab 1: VRAM & LOD ====================
-
-    private void buildLodRows() {
-        WayfarerClientConfig cfg = WayfarerClientConfig.get();
-
-        this.rows.add(new InfoBannerRow(() -> {
-            String s = MapBackendRegistry.active().vramEstimateSummary();
-            return s == null || s.isBlank() ? "当前地图后端未提供显存估算" : s;
-        }));
-
-        this.rows.add(new HeaderRow("分层缓存与显存控制"));
-        this.rows.add(new ToggleRow(
-            "分级缓存防变云",
-            "常驻高层概览 LOD，近景高清瓦片按流式 LRU 淘汰，防止大地图缩小时变白。",
-            () -> cfg.cacheOptimizeEnabled,
-            v -> {
-                cfg.cacheOptimizeEnabled = v;
-                WayfarerClientConfig.save();
-                MapBackendRegistry.active().applyCacheSettingsNow();
-            }
-        ));
-        this.rows.add(new ToggleRow(
-            "安全自动回退",
-            "当 JVM 堆或显存接近上限时自动收紧流式上限，避免爆显存闪退。",
-            () -> cfg.autoSafetyGuard,
-            v -> { cfg.autoSafetyGuard = v; WayfarerClientConfig.save(); }
-        ));
-        this.rows.add(new SliderRow(
-            "常驻起始 LOD",
-            "常驻该等级及以上所有概览瓦片（LOD 3 约 315MB/80MB 压缩，LOD 4 约 90MB）。",
-            WayfarerClientConfig.MIN_PINNED_LOD,
-            WayfarerClientConfig.MAX_PINNED_LOD,
-            1,
-            () -> cfg.pinnedMinLod,
-            v -> {
-                cfg.pinnedMinLod = v;
-                WayfarerClientConfig.save();
-                MapBackendRegistry.active().applyCacheSettingsNow();
-            },
-            v -> "LOD " + v + "..11"
-        ));
-        this.rows.add(new SliderRow(
-            "高清流式上限",
-            "近景高清瓦片（低于常驻 LOD）的 LRU 显存池最大保留数量。",
-            WayfarerClientConfig.MIN_STREAMING_TILES,
-            WayfarerClientConfig.MAX_STREAMING_TILES,
-            WayfarerClientConfig.STREAMING_TILES_STEP,
-            () -> cfg.maxStreamingTiles,
-            v -> {
-                cfg.maxStreamingTiles = v;
-                WayfarerClientConfig.save();
-                MapBackendRegistry.active().applyCacheSettingsNow();
-            },
-            v -> v + " 张"
-        ));
-
-        this.rows.add(new HeaderRow("GPU 纹理压缩"));
-        this.rows.add(new ToggleRow(
-            "DXT5 纹理压缩",
-            "使用显卡硬件 BC3/DXT5 压缩瓦片贴图，可节省约 75% 显存占用。",
-            () -> cfg.gpuTextureCompression,
-            v -> {
-                cfg.gpuTextureCompression = v;
-                WayfarerClientConfig.save();
-                MapBackendRegistry.active().applyCacheSettingsNow();
-            }
-        ));
-        this.rows.add(new CycleRow(
-            "压缩范围",
-            "仅压缩远景概览瓦片（近景保持原画质），或全部瓦片均启用压缩。",
-            () -> cfg.gpuCompressOverviewOnly ? "仅概览" : "全等级",
-            () -> {
-                cfg.gpuCompressOverviewOnly = !cfg.gpuCompressOverviewOnly;
-                WayfarerClientConfig.save();
-                MapBackendRegistry.active().applyCacheSettingsNow();
-            },
-            () -> {
-                cfg.gpuCompressOverviewOnly = !cfg.gpuCompressOverviewOnly;
-                WayfarerClientConfig.save();
-                MapBackendRegistry.active().applyCacheSettingsNow();
-            },
-            () -> cfg.gpuTextureCompression
-        ));
-        this.rows.add(new ActionRow(
-            "硬件自动调优",
-            "自动检测当前显卡显存与内存，并应用推荐的 LOD 与压缩参数。",
-            "自动推荐",
-            0x2C966E,
-            () -> this.statusBanner = MapBackendRegistry.active().autoTuneHardware()
-        ));
-
-        this.rows.add(new HeaderRow("局部持久化高清区 (P1)"));
-        List<RegionGridIndex.CompiledRegion> hdRegions = currentDimensionRegions();
-        if (!hdRegions.isEmpty()) {
-            this.selectedHdRegionIdx = Math.floorMod(this.selectedHdRegionIdx, hdRegions.size());
-        } else {
-            this.selectedHdRegionIdx = 0;
-        }
-        this.rows.add(new CycleRow(
-            "选择高清区域",
-            "为特定重点区域（如主城/核心区）单独指定持久化高清常驻 LOD，不受普通流式 LRU 淘汰，且受显存安全护栏保护。",
-            () -> {
-                if (hdRegions.isEmpty()) return "无已加载区域";
-                RegionGridIndex.CompiledRegion sel = hdRegions.get(this.selectedHdRegionIdx);
-                String nm = sel.definition().name != null && !sel.definition().name.isBlank()
-                    ? sel.definition().name : sel.definition().id;
-                return nm + " (" + (this.selectedHdRegionIdx + 1) + "/" + hdRegions.size() + ")";
-            },
-            () -> {
-                if (!hdRegions.isEmpty()) {
-                    this.selectedHdRegionIdx = Math.floorMod(this.selectedHdRegionIdx - 1, hdRegions.size());
-                }
-            },
-            () -> {
-                if (!hdRegions.isEmpty()) {
-                    this.selectedHdRegionIdx = (this.selectedHdRegionIdx + 1) % hdRegions.size();
-                }
-            },
-            () -> !hdRegions.isEmpty()
-        ));
-        this.rows.add(new CycleRow(
-            "该区常驻等级",
-            "关闭：跟随全局常驻 LOD；LOD 2/1/0：该区域持久化常驻对应高清等级（进档自动预热，永不被 LRU 淘汰，上限 1200 张防爆显存）。",
-            () -> {
-                if (hdRegions.isEmpty()) return "不可用";
-                RegionGridIndex.CompiledRegion sel = hdRegions.get(this.selectedHdRegionIdx);
-                int cur = cfg.effectiveRegionPinLod(sel.definition().id, sel.definition().persistentPinLod);
-                return switch (cur) {
-                    case 0 -> "常驻 LOD 0";
-                    case 1 -> "常驻 LOD 1";
-                    case 2 -> "常驻 LOD 2";
-                    default -> "跟随全局";
-                };
-            },
-            () -> {
-                if (hdRegions.isEmpty()) return;
-                RegionGridIndex.CompiledRegion sel = hdRegions.get(this.selectedHdRegionIdx);
-                int cur = cfg.effectiveRegionPinLod(sel.definition().id, sel.definition().persistentPinLod);
-                int next = cur <= -1 ? 0 : (cur == 0 ? 1 : (cur == 1 ? 2 : -1));
-                cfg.setRegionPinLod(sel.definition().id, next);
-                WayfarerClientConfig.save();
-                MapBackendRegistry.active().applyCacheSettingsNow();
-                this.statusBanner = sel.definition().name + " 高清常驻: " + (next < 0 ? "跟随全局" : "LOD " + next);
-            },
-            () -> {
-                if (hdRegions.isEmpty()) return;
-                RegionGridIndex.CompiledRegion sel = hdRegions.get(this.selectedHdRegionIdx);
-                int cur = cfg.effectiveRegionPinLod(sel.definition().id, sel.definition().persistentPinLod);
-                int next = cur < 0 ? 2 : (cur == 2 ? 1 : (cur == 1 ? 0 : -1));
-                cfg.setRegionPinLod(sel.definition().id, next);
-                WayfarerClientConfig.save();
-                MapBackendRegistry.active().applyCacheSettingsNow();
-                this.statusBanner = sel.definition().name + " 高清常驻: " + (next < 0 ? "跟随全局" : "LOD " + next);
-            },
-            () -> !hdRegions.isEmpty()
-        ));
-    }
-
-    // ==================== Tab 2: Regions & Cinematic ====================
-
-    private void buildRegionRows() {
-        WayfarerClientConfig cfg = WayfarerClientConfig.get();
-
-        this.rows.add(new InfoBannerRow(() -> {
-            Path wd = resolveCurrentWorldDir();
-            List<String> packs = dev.wayfareratlas.util.MapPackLoader.discoverZipPackNames(wd);
-            int regCount = currentDimensionRegions().size();
-            if (packs.isEmpty()) {
-                return "已加载区域: " + regCount + " | 未检测到 zip 地图包 (放 config/wayfarer_atlas/packs/)";
-            }
-            return "地图包(" + packs.size() + "): " + String.join(", ", packs) + " · 区域 " + regCount + " 个";
-        }));
-
-        this.rows.add(new HeaderRow("区域系统与边界"));
-        this.rows.add(new ToggleRow(
-            "区域解锁系统",
-            "启用基于多边形的区域迷雾与解锁点亮机制。",
-            () -> cfg.regionSystemEnabled,
-            v -> { cfg.regionSystemEnabled = v; WayfarerClientConfig.save(); }
-        ));
-        this.rows.add(new ToggleRow(
-            "边界柔雾羽化",
-            "解锁区域时向外延拓 32 格做平滑柔雾羽化，消除 16 格锯齿；相邻解锁区无缝融合。",
-            () -> cfg.smoothRegionBorderMask,
-            v -> { cfg.smoothRegionBorderMask = v; WayfarerClientConfig.save(); }
-        ));
-        this.rows.add(new ToggleRow(
-            "后台静默预烘焙",
-            "单人游玩时用极低优先级线程在后台渐进预烘焙隐藏瓦片，开塔时瞬间秒出。",
-            () -> cfg.backgroundPrebakeEnabled,
-            v -> { cfg.backgroundPrebakeEnabled = v; WayfarerClientConfig.save(); }
-        ));
-        this.rows.add(new CycleRow(
-            "预烘焙存储位置",
-            "将隐藏预烘焙缓存保存在当前存档目录内（随存档迁移）或全局目录。",
-            () -> cfg.prebakeInWorldSave ? "存档目录" : "全局目录",
-            () -> { cfg.prebakeInWorldSave = !cfg.prebakeInWorldSave; WayfarerClientConfig.save(); },
-            () -> { cfg.prebakeInWorldSave = !cfg.prebakeInWorldSave; WayfarerClientConfig.save(); }
-        ));
-
-        this.rows.add(new HeaderRow("开塔演出与热重载"));
-        this.rows.add(new ToggleRow(
-            "开塔解锁演出",
-            "激活区域塔时播放光柱环绕镜头 + 大地图迷雾从塔向外散开动效。",
-            () -> cfg.unlockCinematicEnabled,
-            v -> { cfg.unlockCinematicEnabled = v; WayfarerClientConfig.save(); }
-        ));
-        this.rows.add(new ToggleRow(
-            "首开延迟传送",
-            "首次激活塔并触发数据包传送时，先播放完开塔演出再执行原传送。",
-            () -> cfg.interceptFirstFunctionWarp,
-            v -> { cfg.interceptFirstFunctionWarp = v; WayfarerClientConfig.save(); }
-        ));
-        this.rows.add(new ActionRow(
-            "重载全部配置包",
-            "热重载全部地图包（区域、行记目录、拦截器、图例标点、图标与演出主题）并立即刷新地图缓存。",
-            "立即重载",
-            0x3A6E9E,
-            () -> {
-                Path worldDir = resolveCurrentWorldDir();
-                RegionRegistry.reload(worldDir);
-                dev.wayfareratlas.codex.CatalogLoader.loadAll(worldDir);
-                JsonPinRegistry.reload(worldDir);
-                ExternalIconLoader.reload(worldDir);
-                CinematicThemeConfig.reload(worldDir);
-                MapBackendRegistry.active().applyCacheSettingsNow();
-                int count = currentDimensionRegions().size();
-                this.statusBanner = "热重载完成！当前维度已加载 " + count + " 个区域";
-                this.rebuildRows();
-            }
-        ));
-    }
-
-    // ==================== Tab 3: Codex & Server ====================
-
-    private void buildCodexRows() {
-        WayfarerClientConfig cfg = WayfarerClientConfig.get();
-
-        this.rows.add(new HeaderRow("旅者行记显示"));
+        this.rows.add(new HeaderRow("全息行记显示"));
         this.rows.add(new CycleRow(
             "剧透保护模式",
             "控制未收集条目在行记中的剧透程度：无剧透 / 模糊提示 / 详细引导。",
@@ -637,46 +534,33 @@ public class WayfarerConfigScreen extends Screen {
         ));
         this.rows.add(new ToggleRow(
             "背包快捷入口",
-            "在玩家背包界面角落添加一个快捷按钮以打开旅者行记。",
+            "在玩家背包界面角落添加一个快捷按钮以打开全息行记终端。",
             () -> cfg.showInventoryButton,
             v -> { cfg.showInventoryButton = v; WayfarerClientConfig.save(); }
         ));
         this.rows.add(new ToggleRow(
             "暂停菜单入口",
-            "在 ESC 暂停菜单中添加旅者行记快捷按钮。",
+            "在 ESC 暂停菜单中添加全息行记终端快捷按钮。",
             () -> cfg.showPauseMenuButton,
             v -> { cfg.showPauseMenuButton = v; WayfarerClientConfig.save(); }
         ));
-
-        this.rows.add(new HeaderRow(this.canEditServer ? "服务端模块（可编辑）" : "服务端模块（仅查看 / 需 OP）"));
-        this.rows.add(new ToggleRow(
-            "行记收集系统",
-            "服务端总开关：控制全服是否启用旅者行记进度追踪与奖励。",
-            () -> this.srvCodex,
-            v -> this.srvCodex = v,
-            () -> this.canEditServer
-        ));
-        this.rows.add(new ToggleRow(
-            "文献感知雷达",
-            "服务端总开关：控制玩家靠近未收集文献/全息文本时的感应提示。",
-            () -> this.srvRadar,
-            v -> this.srvRadar = v,
-            () -> this.canEditServer
-        ));
-        this.rows.add(new ToggleRow(
-            "村民刷新面板",
-            "服务端总开关：控制交易界面内的村民交易快捷刷新面板。",
-            () -> this.srvReroll,
-            v -> this.srvReroll = v,
-            () -> this.canEditServer
-        ));
     }
 
-    // ==================== Tab 4: Map Button Grid Layout ====================
+    // ==================== Sub-Menu: Map Button Grid Layout ====================
 
-    private void buildButtonLayoutRows() {
+    private void buildButtonLayoutSubRows() {
         WayfarerClientConfig cfg = WayfarerClientConfig.get();
-
+        this.rows.add(new ActionRow(
+            "界面与显示 / 地图按钮布局",
+            "返回「界面与显示」主页面。",
+            "← 返回",
+            0x3A4E68,
+            () -> {
+                this.subPage = SUB_NONE;
+                this.scrollY = 0.0;
+                this.rebuildRows();
+            }
+        ));
         this.rows.add(new HeaderRow("自适应按钮网格"));
         this.rows.add(new ToggleRow(
             "启用网格布局",
@@ -702,7 +586,157 @@ public class WayfarerConfigScreen extends Screen {
         this.rows.add(new ButtonSlotRow(id, label, tip, cfg));
     }
 
-    // ==================== Tab 4: Developer & LOD Testing ====================
+    // ==================== Sub-Menu: PC VRAM & LOD Optimization ====================
+
+    private void buildVramSubRows() {
+        WayfarerClientConfig cfg = WayfarerClientConfig.get();
+        this.rows.add(new ActionRow(
+            "开发调试 / PC 显存与 LOD 优化",
+            "返回「开发调试」主页面。",
+            "← 返回",
+            0x3A4E68,
+            () -> {
+                this.subPage = SUB_NONE;
+                this.scrollY = 0.0;
+                this.rebuildRows();
+            }
+        ));
+        this.rows.add(new InfoBannerRow(() -> {
+            String s = MapBackendRegistry.active().vramEstimateSummary();
+            return s == null || s.isBlank() ? "当前地图后端未提供显存估算" : s;
+        }));
+
+        this.rows.add(new HeaderRow("PC 端显存与流式池控制"));
+        this.rows.add(new SliderRow(
+            "常驻起始 LOD",
+            "常驻显存保护的最低概览层级（默认与地图包底图一致）。",
+            WayfarerClientConfig.MIN_PINNED_LOD,
+            WayfarerClientConfig.MAX_PINNED_LOD,
+            1,
+            () -> cfg.pinnedMinLod,
+            v -> {
+                cfg.pinnedMinLod = v;
+                WayfarerClientConfig.save();
+                MapBackendRegistry.active().applyCacheSettingsNow();
+            },
+            v -> "LOD " + v + "..11"
+        ));
+        this.rows.add(new SliderRow(
+            "高清流式上限",
+            "近景高清瓦片（低于常驻 LOD）的 LRU 显存池最大保留数量。",
+            WayfarerClientConfig.MIN_STREAMING_TILES,
+            WayfarerClientConfig.MAX_STREAMING_TILES,
+            WayfarerClientConfig.STREAMING_TILES_STEP,
+            () -> cfg.maxStreamingTiles,
+            v -> {
+                cfg.maxStreamingTiles = v;
+                WayfarerClientConfig.save();
+                MapBackendRegistry.active().applyCacheSettingsNow();
+            },
+            v -> v + " 张"
+        ));
+        this.rows.add(new ToggleRow(
+            "DXT5 纹理压缩",
+            "使用显卡硬件 BC3/DXT5 压缩瓦片贴图，可节省约 75% 显存占用（移动端自动安全回退）。",
+            () -> cfg.gpuTextureCompression,
+            v -> {
+                cfg.gpuTextureCompression = v;
+                WayfarerClientConfig.save();
+                MapBackendRegistry.active().applyCacheSettingsNow();
+            }
+        ));
+        this.rows.add(new CycleRow(
+            "压缩范围",
+            "仅压缩远景概览瓦片（近景保持原画质），或全部瓦片均启用压缩。",
+            () -> cfg.gpuCompressOverviewOnly ? "仅概览" : "全等级",
+            () -> {
+                cfg.gpuCompressOverviewOnly = !cfg.gpuCompressOverviewOnly;
+                WayfarerClientConfig.save();
+                MapBackendRegistry.active().applyCacheSettingsNow();
+            },
+            () -> {
+                cfg.gpuCompressOverviewOnly = !cfg.gpuCompressOverviewOnly;
+                WayfarerClientConfig.save();
+                MapBackendRegistry.active().applyCacheSettingsNow();
+            },
+            () -> cfg.gpuTextureCompression
+        ));
+        this.rows.add(new ActionRow(
+            "硬件自动调优",
+            "自动检测当前显卡显存与内存，并应用推荐的 LOD 与压缩参数。",
+            "自动推荐",
+            0x2C966E,
+            () -> this.statusBanner = MapBackendRegistry.active().autoTuneHardware()
+        ));
+
+        this.rows.add(new HeaderRow("局部持久化高清区"));
+        List<RegionGridIndex.CompiledRegion> hdRegions = currentDimensionRegions();
+        if (!hdRegions.isEmpty()) {
+            this.selectedHdRegionIdx = Math.floorMod(this.selectedHdRegionIdx, hdRegions.size());
+        } else {
+            this.selectedHdRegionIdx = 0;
+        }
+        this.rows.add(new CycleRow(
+            "选择高清区域",
+            "为特定重点区域（如主城）单独指定持久化高清常驻 LOD，不受流式 LRU 淘汰。",
+            () -> {
+                if (hdRegions.isEmpty()) return "无已加载区域";
+                RegionGridIndex.CompiledRegion sel = hdRegions.get(this.selectedHdRegionIdx);
+                String nm = sel.definition().name != null && !sel.definition().name.isBlank()
+                    ? sel.definition().name : sel.definition().id;
+                return nm + " (" + (this.selectedHdRegionIdx + 1) + "/" + hdRegions.size() + ")";
+            },
+            () -> {
+                if (!hdRegions.isEmpty()) {
+                    this.selectedHdRegionIdx = Math.floorMod(this.selectedHdRegionIdx - 1, hdRegions.size());
+                }
+            },
+            () -> {
+                if (!hdRegions.isEmpty()) {
+                    this.selectedHdRegionIdx = (this.selectedHdRegionIdx + 1) % hdRegions.size();
+                }
+            },
+            () -> !hdRegions.isEmpty()
+        ));
+        this.rows.add(new CycleRow(
+            "该区常驻等级",
+            "跟随全局，或强制常驻 LOD 2/1/0。",
+            () -> {
+                if (hdRegions.isEmpty()) return "不可用";
+                RegionGridIndex.CompiledRegion sel = hdRegions.get(this.selectedHdRegionIdx);
+                int cur = cfg.effectiveRegionPinLod(sel.definition().id, sel.definition().persistentPinLod);
+                return switch (cur) {
+                    case 0 -> "常驻 LOD 0";
+                    case 1 -> "常驻 LOD 1";
+                    case 2 -> "常驻 LOD 2";
+                    default -> "跟随全局";
+                };
+            },
+            () -> {
+                if (hdRegions.isEmpty()) return;
+                RegionGridIndex.CompiledRegion sel = hdRegions.get(this.selectedHdRegionIdx);
+                int cur = cfg.effectiveRegionPinLod(sel.definition().id, sel.definition().persistentPinLod);
+                int next = cur <= -1 ? 0 : (cur == 0 ? 1 : (cur == 1 ? 2 : -1));
+                cfg.setRegionPinLod(sel.definition().id, next);
+                WayfarerClientConfig.save();
+                MapBackendRegistry.active().applyCacheSettingsNow();
+                this.statusBanner = sel.definition().name + " 高清常驻: " + (next < 0 ? "跟随全局" : "LOD " + next);
+            },
+            () -> {
+                if (hdRegions.isEmpty()) return;
+                RegionGridIndex.CompiledRegion sel = hdRegions.get(this.selectedHdRegionIdx);
+                int cur = cfg.effectiveRegionPinLod(sel.definition().id, sel.definition().persistentPinLod);
+                int next = cur < 0 ? 2 : (cur == 2 ? 1 : (cur == 1 ? 0 : -1));
+                cfg.setRegionPinLod(sel.definition().id, next);
+                WayfarerClientConfig.save();
+                MapBackendRegistry.active().applyCacheSettingsNow();
+                this.statusBanner = sel.definition().name + " 高清常驻: " + (next < 0 ? "跟随全局" : "LOD " + next);
+            },
+            () -> !hdRegions.isEmpty()
+        ));
+    }
+
+    // ==================== Tab 2: Developer & Debug ====================
 
     private void buildDevRows() {
         WayfarerClientConfig cfg = WayfarerClientConfig.get();
@@ -713,55 +747,66 @@ public class WayfarerConfigScreen extends Screen {
             this.selectedRegionIdx = 0;
         }
 
-        this.rows.add(new HeaderRow("LOD 与迷雾隔离测试"));
+        this.rows.add(new HeaderRow("PC 端显存与演出调试"));
+        this.rows.add(new ActionRow(
+            "显存与 LOD 优化 (PC)",
+            "进入二级菜单配置 PC 端流式上限、DXT5 硬件纹理压缩、局部高清常驻与自动调优。",
+            "打开 →",
+            0x2D88A8,
+            () -> {
+                this.subPage = SUB_VRAM;
+                this.scrollY = 0.0;
+                this.rebuildRows();
+            }
+        ));
+        this.rows.add(new ToggleRow(
+            "开塔解锁演出",
+            "激活区域塔时播放光柱环绕镜头 + 大地图迷雾从塔向外散开动效。",
+            () -> cfg.unlockCinematicEnabled,
+            v -> { cfg.unlockCinematicEnabled = v; WayfarerClientConfig.save(); }
+        ));
+        this.rows.add(new ToggleRow(
+            "首开延迟传送",
+            "首次激活塔并触发数据包传送时，先播放完开塔演出再执行原传送。",
+            () -> cfg.interceptFirstFunctionWarp,
+            v -> { cfg.interceptFirstFunctionWarp = v; WayfarerClientConfig.save(); }
+        ));
         this.rows.add(new ToggleRow(
             "一键关闭迷雾",
-            "非破坏性关闭全图迷雾并允许直接预览隐藏 prebaked/ 缓存池中的瓦片；关掉即恢复。",
+            "非破坏性关闭全图迷雾以便测试；关掉即恢复。",
             () -> cfg.devDisableFog,
             v -> {
                 cfg.devDisableFog = v;
                 WayfarerClientConfig.save();
                 MapBackendRegistry.active().applyCacheSettingsNow();
-                this.statusBanner = v ? "迷雾已关闭（可直接预览预烘焙瓦片）" : "已恢复正常探索迷雾";
-            }
-        ));
-        this.rows.add(new CycleRow(
-            "强制单一 LOD",
-            "拦截其他等级渲染与占位，强制画面只显示选定单一 LOD 等级，便于纯享画质测试。",
-            () -> cfg.devForcedLod < 0 ? "自动" : "仅 LOD " + cfg.devForcedLod,
-            () -> {
-                cfg.devForcedLod = cfg.devForcedLod <= -1 ? 11 : cfg.devForcedLod - 1;
-                WayfarerClientConfig.save();
-                MapBackendRegistry.active().applyCacheSettingsNow();
-                this.statusBanner = cfg.devForcedLod < 0 ? "已恢复自动 LOD" : "已锁定仅渲染 LOD " + cfg.devForcedLod;
-            },
-            () -> {
-                cfg.devForcedLod = cfg.devForcedLod >= 11 ? -1 : cfg.devForcedLod + 1;
-                WayfarerClientConfig.save();
-                MapBackendRegistry.active().applyCacheSettingsNow();
-                this.statusBanner = cfg.devForcedLod < 0 ? "已恢复自动 LOD" : "已锁定仅渲染 LOD " + cfg.devForcedLod;
+                this.statusBanner = v ? "迷雾已关闭" : "已恢复正常探索迷雾";
             }
         ));
 
-        this.rows.add(new HeaderRow("一键全区指定 LOD 预烘焙"));
+        this.rows.add(new HeaderRow("原生管线离线底图打包器 (单人)"));
         this.rows.add(new CycleRow(
-            "目标烘焙 LOD",
-            "选择直出预烘焙的 LOD 等级（LOD 1~4 使用自研多尺度斜投影概览器，几十秒无错位出全图）。",
-            () -> "LOD " + this.prebakeTargetLod,
-            () -> this.prebakeTargetLod = Math.floorMod(this.prebakeTargetLod - 1, 5),
-            () -> this.prebakeTargetLod = (this.prebakeTargetLod + 1) % 5,
+            "打包范围",
+            "限定为 regions/*.json 内的全部区域，或仅下方选中的单个测试区域。",
+            () -> this.packSingleRegionOnly ? "仅选中单区" : "全部已配置区域",
+            () -> this.packSingleRegionOnly = !this.packSingleRegionOnly,
+            () -> this.packSingleRegionOnly = !this.packSingleRegionOnly,
             () -> !MapBackendRegistry.active().batchPrebakeStatus().running()
         ));
-        this.rows.add(new ToggleRow(
-            "覆盖旧缓存重烘",
-            "开启后将在开始烘焙前自动清理目标 LOD 及上层的旧缓存瓦片并全部重新烘焙（用于洗掉旧错位瓦片）。",
-            () -> this.prebakeOverwrite,
-            v -> this.prebakeOverwrite = v,
+        this.rows.add(new CycleRow(
+            "导出底图层级",
+            "使用 Diorama 原生渲染管线流式烘焙并自动降采样，不加载进当前地图，直接打包成独立 .zip 到 config/wayfarer_atlas/packs/。",
+            () -> switch (this.packExportMinLod) {
+                case 1 -> "LOD 1 ~ 3 (最精细)";
+                case 2 -> "LOD 2 ~ 3 (平衡)";
+                default -> "仅 LOD 3 (最轻量)";
+            },
+            () -> this.packExportMinLod = this.packExportMinLod >= 3 ? 1 : this.packExportMinLod + 1,
+            () -> this.packExportMinLod = this.packExportMinLod <= 1 ? 3 : this.packExportMinLod - 1,
             () -> !MapBackendRegistry.active().batchPrebakeStatus().running()
         ));
         this.rows.add(new DualActionRow(
-            "预烘焙控制",
-            "一键启动多线程预烘焙（支持断点续烘、暂停与安全取消）。",
+            "离线打包控制",
+            "逐个 LOD 3 宏区流式渲染并立即释放 LOD 0 临时文件，绝不污染当前地图或爆显存。",
             "开始 / 暂停",
             0x2C966E,
             () -> {
@@ -773,17 +818,20 @@ public class WayfarerConfigScreen extends Screen {
                 if (st.running()) {
                     MapBackendRegistry.active().togglePauseBatchPrebake();
                 } else {
-                    boolean ok = MapBackendRegistry.active().startBatchLodPrebake(this.prebakeTargetLod, this.prebakeOverwrite);
+                    String singleId = (this.packSingleRegionOnly && !regions.isEmpty())
+                        ? regions.get(this.selectedRegionIdx).definition().id
+                        : null;
+                    boolean ok = MapBackendRegistry.active().startOfflineBasePack(this.packExportMinLod, singleId);
                     this.statusBanner = ok
-                        ? "已启动全区 LOD " + this.prebakeTargetLod + (this.prebakeOverwrite ? " 覆盖重烘" : " 预烘焙")
-                        : "启动失败，请确认已加载区域 JSON";
+                        ? "已启动原生离线打包 (LOD " + this.packExportMinLod + "~3)"
+                        : "启动失败，请确认在单人存档且已加载区域 JSON";
                 }
             },
             "停止取消",
             0xA84444,
             () -> {
                 MapBackendRegistry.active().cancelBatchPrebake();
-                this.statusBanner = "已请求停止预烘焙（已烘瓦片已保存）";
+                this.statusBanner = "已请求取消打包";
             },
             () -> MapBackendRegistry.active().batchPrebakeStatus().available()
         ));
@@ -792,7 +840,7 @@ public class WayfarerConfigScreen extends Screen {
         this.rows.add(new HeaderRow("区域解锁与非破坏性重置"));
         this.rows.add(new CycleRow(
             "目标测试区域",
-            "左右切换当前维度已加载的区域，用于下方的快捷解锁测试。",
+            "左右切换当前维度已加载的区域，用于解锁测试或单区打包。",
             () -> {
                 if (regions.isEmpty()) return "无已加载区域";
                 RegionGridIndex.CompiledRegion sel = regions.get(this.selectedRegionIdx);
@@ -814,7 +862,7 @@ public class WayfarerConfigScreen extends Screen {
         ));
         this.rows.add(new DualActionRow(
             "解锁选中区域",
-            "静默解锁：立即播迷雾散开并解迷雾；演出解锁：播放完整开塔光柱 + 迷雾散开演出。",
+            "静默解锁：立即从地图包合入底图并解迷雾；演出解锁：播放完整开塔光柱 + 迷雾散开演出。",
             "静默解锁",
             0x2D88A8,
             () -> {
@@ -850,7 +898,7 @@ public class WayfarerConfigScreen extends Screen {
         ));
         this.rows.add(new ActionRow(
             "重置为未探索",
-            "仅清除探索与区域解锁状态，绝不删除任何 .omt 地图瓦片或 prebaked/ 缓存文件。",
+            "仅清除探索与区域解锁状态，绝不删除任何 .omt 地图瓦片或地图包文件。",
             this.confirmSoftReset ? "再次确认!" : "软重置",
             this.confirmSoftReset ? 0xC93838 : 0x8F4B3B,
             () -> {
@@ -963,8 +1011,9 @@ public class WayfarerConfigScreen extends Screen {
                 int ty = this.sidebarY + 4 + i * (SIDEBAR_TAB_H + 2);
                 if (mouseY >= ty && mouseY < ty + SIDEBAR_TAB_H) {
                     boolean hadSearch = this.searchQuery != null && !this.searchQuery.isEmpty();
-                    if (this.activeTab != i || hadSearch) {
+                    if (this.activeTab != i || this.subPage != SUB_NONE || hadSearch) {
                         this.activeTab = i;
+                        this.subPage = SUB_NONE;
                         this.searchQuery = "";
                         if (this.searchBox != null) {
                             this.searchBox.setValue("");
@@ -1073,6 +1122,12 @@ public class WayfarerConfigScreen extends Screen {
 
     @Override
     public void onClose() {
+        if (this.subPage != SUB_NONE) {
+            this.subPage = SUB_NONE;
+            this.scrollY = 0.0;
+            this.rebuildRows();
+            return;
+        }
         Minecraft.getInstance().setScreen(this.parent);
     }
 

@@ -418,6 +418,20 @@ public final class RegionGridIndex {
         return bucket != null && bucket.anyMatch(((cz & 31) << 5) | (cx & 31), unlockedMask);
     }
 
+    /** Returns the primary region containing block (bx, bz), or null if outside all regions. */
+    public CompiledRegion regionAtBlock(int bx, int bz) {
+        List<CompiledRegion> list = this.regionsAtChunk(bx >> 4, bz >> 4);
+        if (list.isEmpty()) {
+            return null;
+        }
+        for (CompiledRegion cr : list) {
+            if (this.containsBlockExact(cr, bx + 0.5, bz + 0.5)) {
+                return cr;
+            }
+        }
+        return list.get(0);
+    }
+
     /** Returns all regions overlapping chunk (cx, cz) (supports overlapping borders). */
     public List<CompiledRegion> regionsAtChunk(int cx, int cz) {
         Bucket bucket = this.buckets.get(ExploredChunkStore.key(cx >> 5, cz >> 5));

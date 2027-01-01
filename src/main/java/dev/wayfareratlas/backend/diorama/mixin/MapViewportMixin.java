@@ -1,12 +1,17 @@
 package dev.wayfareratlas.backend.diorama.mixin;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import dev.diorama.Facing;
 import dev.diorama.Projection;
 import dev.diorama.bake.TileKey;
 import dev.wayfareratlas.backend.diorama.AtlasTilePolicy;
 import dev.wayfareratlas.backend.diorama.HeatmapCache;
 import dev.wayfareratlas.cinematic.MapRevealOverlayRenderer;
+import dev.wayfareratlas.config.MapThemeStyle;
 import dev.wayfareratlas.config.WayfarerClientConfig;
+import dev.wayfareratlas.region.ExploredChunkStore;
+import dev.wayfareratlas.region.RegionGridIndex;
+import dev.wayfareratlas.region.RegionRegistry;
 import dev.diorama.render.Circle;
 import dev.diorama.render.MapLevel;
 import dev.diorama.render.MapTile;
@@ -82,6 +87,13 @@ public abstract class MapViewportMixin {
         int curLod = MapViewport.lodFor(level, view);
         int baseLod = AtlasTilePolicy.overviewBaseLod();
         if (curLod < baseLod && AtlasTilePolicy.forcedLod() < 0) {
+            Minecraft mc = Minecraft.getInstance();
+            String dim = mc != null && mc.level != null ? mc.level.dimension().location().toString() : "minecraft:overworld";
+            RegionGridIndex regionIndex = RegionRegistry.indexFor(dim);
+            ExploredChunkStore explored = ExploredChunkStore.active();
+            Facing facing = Projection.facing();
+            boolean gateRegions = WayfarerClientConfig.get().regionSystemEnabled && !regionIndex.isEmpty() && explored != null;
+
             double baseUnits = (double) Projection.TILE_UNITS * (1 << baseLod);
             double baseCell = baseUnits / Projection.COVERAGE_CELLS;
             int lastTu = Integer.MIN_VALUE;
@@ -91,6 +103,7 @@ public abstract class MapViewportMixin {
                 double v = originV + (j + 0.5) * texel;
                 int btv = (int) Math.floor(v / baseUnits);
                 int cellY = Math.max(0, Math.min(Projection.COVERAGE_CELLS - 1, (int) ((v - btv * baseUnits) / baseCell)));
+                int tz = gateRegions ? (int) Math.floor(Projection.zAt(v, 68.0)) : 0;
                 int rowOff = j * maskSize;
                 for (int i = 0; i < maskSize; i++) {
                     int idx = rowOff + i;
@@ -109,6 +122,17 @@ public abstract class MapViewportMixin {
                         int cellX = Math.max(0, Math.min(Projection.COVERAGE_CELLS - 1, (int) ((u - btu * baseUnits) / baseCell)));
                         int baseCov = Math.round(baseTile.coverage(cellX, cellY) * 255.0F);
                         if (baseCov > cur) {
+                            // Double-lock gate: never leak locked region base tiles if dirty tiles exist on disk
+                            if (gateRegions) {
+                                int tx = (int) Math.floor(u);
+                                int wx = facing.worldBlockX(tx, tz);
+                                int wz = facing.worldBlockZ(tx, tz);
+                                RegionGridIndex.CompiledRegion reg = regionIndex.regionAtBlock(wx, wz);
+                                if (reg != null && !explored.isRegionUnlocked(reg.definition().id)
+                                    && !explored.isExplored(wx >> 4, wz >> 4)) {
+                                    continue;
+                                }
+                            }
                             this.maskPixels[idx] = 0xFF000000 | Math.min(255, baseCov);
                         }
                     }
@@ -163,6 +187,25 @@ public abstract class MapViewportMixin {
     ) {
         if (AtlasTilePolicy.isFogDisabled()) {
             ci.cancel();
+            return;
+        }
+        MapThemeStyle theme = MapThemeStyle.current();
+        if (theme != MapThemeStyle.VANILLA) {
+            RenderSystem.setShaderColor(theme.fogR, theme.fogG, theme.fogB, 1.0f);
+        }
+    }
+
+    @Inject(method = "drawFog", at = @At("TAIL"), require = 0)
+    private void wa$resetFogThemeTint(
+        GuiGraphics graphics,
+        MapLevel level,
+        MapViewport.View view,
+        MapViewport.View frame,
+        float night,
+        CallbackInfo ci
+    ) {
+        if (MapThemeStyle.current() != MapThemeStyle.VANILLA) {
+            RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
         }
     }
 

@@ -121,18 +121,18 @@ public abstract class SettingsTabMixin {
         this.headings.add(this.der$vramStatusLine);
         this.der$refreshStatusText();
 
-        // --- Clean Secondary Sub-Menus ---
+        // --- Clean 3-Category Secondary Sub-Menus ---
         this.heading("explore_section_submenus");
 
         this.open(
-            "explore_open_lod",
-            Component.translatable("diorama.settings.explore_open_lod.btn"),
-            () -> Minecraft.getInstance().setScreen(new WayfarerConfigScreen(outer, WayfarerConfigScreen.TAB_LOD))
+            "explore_open_explore",
+            Component.translatable("diorama.settings.explore_open_explore.btn"),
+            () -> Minecraft.getInstance().setScreen(new WayfarerConfigScreen(outer, WayfarerConfigScreen.TAB_EXPLORE))
         );
         this.open(
-            "explore_open_region",
-            Component.translatable("diorama.settings.explore_open_region.btn"),
-            () -> Minecraft.getInstance().setScreen(new WayfarerConfigScreen(outer, WayfarerConfigScreen.TAB_REGION))
+            "explore_open_ui",
+            Component.translatable("diorama.settings.explore_open_ui.btn"),
+            () -> Minecraft.getInstance().setScreen(new WayfarerConfigScreen(outer, WayfarerConfigScreen.TAB_UI))
         );
         this.lastTwoSideBySide();
 
@@ -140,18 +140,6 @@ public abstract class SettingsTabMixin {
             "explore_open_legend",
             Component.translatable("diorama.settings.explore_open_legend.btn"),
             () -> Minecraft.getInstance().setScreen(new LegendLayersScreen(outer))
-        );
-        this.open(
-            "explore_open_codex",
-            Component.translatable("diorama.settings.explore_open_codex.btn"),
-            () -> Minecraft.getInstance().setScreen(new WayfarerConfigScreen(outer, WayfarerConfigScreen.TAB_CODEX))
-        );
-        this.lastTwoSideBySide();
-
-        this.open(
-            "explore_open_buttons",
-            Component.translatable("diorama.settings.explore_open_buttons.btn"),
-            () -> Minecraft.getInstance().setScreen(new WayfarerConfigScreen(outer, WayfarerConfigScreen.TAB_BUTTONS))
         );
         this.open(
             "explore_open_dev",

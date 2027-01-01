@@ -10,7 +10,7 @@ import dev.wayfareratlas.net.ClientNetworkState;
 import dev.wayfareratlas.region.RegionGridIndex;
 import dev.wayfareratlas.region.RegionRegistry;
 import dev.wayfareratlas.region.RegionTriggerFramework;
-import dev.wayfareratlas.backend.diorama.SilentPrebakeManager;
+import dev.wayfareratlas.backend.diorama.NativePrebakePacker;
 import dev.diorama.render.MapLevel;
 import dev.diorama.render.SavedChunkImport;
 import java.nio.file.Path;
@@ -196,7 +196,6 @@ public abstract class MapSessionMixin {
             if (this.level != null) {
                 ClientNetworkState.applyPendingSyncToStore(this.level.dimension().location().toString(), store);
             }
-            SilentPrebakeManager.startIfEligible(this.level, this.map);
         }
 
         Entity viewer = MapSession.viewer();
@@ -236,7 +235,7 @@ public abstract class MapSessionMixin {
 
     @Inject(method = "end(J)V", at = @At("HEAD"), remap = false)
     private void der$onSessionEnd(long traceNanos, CallbackInfo ci) {
-        SilentPrebakeManager.stopActive();
+        NativePrebakePacker.cancel();
         if (this.der$exploredStore != null) {
             this.der$exploredStore.saveIfDirty();
             if (ExploredChunkStore.active() == this.der$exploredStore) {

@@ -51,7 +51,37 @@ public class StarMapRenderer {
     private boolean userAdjustedView = false;
     private int lastCatalogRevision = -1;
     private String activeBranch = "";
+    private String selectedNodeId = null;
     private int branchIconRevision = -1;
+
+    public LayoutNode getSelectedNode() {
+        if (selectedNodeId != null && layoutMap.containsKey(selectedNodeId)) {
+            return layoutMap.get(selectedNodeId);
+        }
+        for (LayoutNode n : layoutMap.values()) {
+            if (n.isRoot) return n;
+        }
+        return layoutMap.isEmpty() ? null : layoutMap.values().iterator().next();
+    }
+
+    public void setSelectedNodeId(String id) {
+        this.selectedNodeId = id;
+    }
+
+    public LayoutNode hitTest(int x, int y, int w, int h, double mouseX, double mouseY, Set<String> unlockedIds) {
+        if (mouseX < x + 2 || mouseX > x + w - 2 || mouseY < y + 2 || mouseY > y + h - 2) return null;
+        int centerX = x + w / 2 + (int) Math.round(panX);
+        int centerY = y + h / 2 + (int) Math.round(panY);
+        for (LayoutNode node : layoutMap.values()) {
+            int nx = centerX + (int) Math.round(node.worldX * zoom);
+            int ny = centerY + (int) Math.round(node.worldY * zoom);
+            boolean unlocked = unlockedIds.contains(node.def.id);
+            int hitR = (node.isRoot && unlocked) ? 18 : 15;
+            double dx = mouseX - nx, dy = mouseY - ny;
+            if (dx * dx + dy * dy <= hitR * hitR) return node;
+        }
+        return null;
+    }
 
     public static String defaultBranch() {
         for (CatalogLoader.AdvancementNode n : ClientCodexCache.getAdvancements()) {
@@ -310,27 +340,39 @@ public class StarMapRenderer {
             autoFitZoom(w, h);
         }
 
-        // Deep celestial night-sky gradient viewport (framed directly by codex_shell.png)
-        ctx.fillGradient(x, y, x + w, y + h, 0xFF09121F, 0xFF101D30);
+        // Deep holographic cosmic radar viewport
+        ctx.fillGradient(x, y, x + w, y + h, 0xFF060C18, 0xFF0B1628);
 
         ctx.enableScissor(x, y, x + w, y + h);
 
         int centerX = x + w / 2 + (int) Math.round(panX);
         int centerY = y + h / 2 + (int) Math.round(panY);
+        double timeSec = System.nanoTime() / 1_000_000_000.0;
 
-        // Faint concentric astrolabe rings
-        for (int rBase : new int[]{92, 174, 248}) {
+        // Concentric holographic radar orbit rings
+        for (int rBase : new int[]{72, 136, 200, 264}) {
             int r = (int) Math.round(rBase * zoom);
-            if (r > 16 && r < Math.max(w, h)) {
-                UiStyle.drawAstrolabeRing(ctx, centerX, centerY, r, 0x244A7DA8);
+            if (r > 14 && r < Math.max(w, h)) {
+                UiStyle.drawAstrolabeRing(ctx, centerX, centerY, r, 0x2648A6D0);
             }
         }
-        // Subtle cardinal astrolabe crosshairs
-        ctx.fill(x + 2, centerY, x + w - 2, centerY + 1, 0x185284B4);
-        ctx.fill(centerX, y + 2, centerX + 1, y + h - 2, 0x185284B4);
+        // Subtle radial azimuth crosshairs
+        ctx.fill(x + 2, centerY, x + w - 2, centerY + 1, 0x1A529EC8);
+        ctx.fill(centerX, y + 2, centerX + 1, y + h - 2, 0x1A529EC8);
+
+        // Live rotating holographic radar sweep beam (8s full rotation)
+        double sweepAngle = (timeSec * 0.78) % (Math.PI * 2.0);
+        int sweepR = Math.max(48, (int) Math.round(250 * zoom));
+        for (int t = 0; t < 4; t++) {
+            double ang = sweepAngle - t * 0.055;
+            int ex = centerX + (int) Math.round(Math.cos(ang) * sweepR);
+            int ey = centerY + (int) Math.round(Math.sin(ang) * sweepR);
+            int a = (4 - t) * 14;
+            UiStyle.drawLine(ctx, centerX, centerY, ex, ey, (a << 24) | 0x62E6FF, 1);
+        }
 
         // Twinkling cosmos stars
-        long pulse = (System.currentTimeMillis() / 420L) % 7;
+        long pulse = (System.currentTimeMillis() / 360L) % 7;
         for (int i = 0; i < bgStars.size(); i++) {
             int[] st = bgStars.get(i);
             int sx = x + 4 + (st[0] * (w - 8)) / 1000;
@@ -341,7 +383,8 @@ public class StarMapRenderer {
             ctx.fill(sx, sy, sx + sz, sy + sz, col);
         }
 
-        // 1. Constellation edges (2-pass glowing lines)
+        // 1. Constellation edges (glowing cyan energy lines + traveling pulse dots on unlocked edges)
+        int edgeIdx = 0;
         for (LayoutNode node : layoutMap.values()) {
             if (node.def.parentId == null || node.def.parentId.isBlank()) continue;
             LayoutNode parent = layoutMap.get(node.def.parentId);
@@ -355,34 +398,50 @@ public class StarMapRenderer {
             boolean bothUnlocked = unlockedIds.contains(parent.def.id) && unlockedIds.contains(node.def.id);
             boolean parentUnlocked = unlockedIds.contains(parent.def.id);
             UiStyle.drawGlowingLine(ctx, px, py, nx, ny, bothUnlocked, parentUnlocked);
+
+            if (bothUnlocked) {
+                double frac = (timeSec * 0.55 + edgeIdx * 0.23) % 1.0;
+                int dx = px + (int) Math.round((nx - px) * frac);
+                int dy = py + (int) Math.round((ny - py) * frac);
+                ctx.fill(dx - 1, dy - 1, dx + 2, dy + 2, 0xE8B4FCFF);
+            }
+            edgeIdx++;
         }
 
-        // 2. Circular glowing star nodes
+        // 2. Futuristic Holo-Pad Hexagonal Nodes
         LayoutNode hovered = null;
+        LayoutNode activeSelected = getSelectedNode();
         for (LayoutNode node : layoutMap.values()) {
             int nx = centerX + (int) Math.round(node.worldX * zoom);
             int ny = centerY + (int) Math.round(node.worldY * zoom);
             boolean unlocked = unlockedIds.contains(node.def.id);
-            int hitR = (node.isRoot && unlocked) ? 17 : 15;
+            boolean parentUnlocked = node.def.parentId == null || node.def.parentId.isBlank()
+                || unlockedIds.contains(node.def.parentId);
+            boolean available = !unlocked && parentUnlocked;
+            boolean isSel = activeSelected != null && activeSelected.def.id.equals(node.def.id);
+            int nodeR = (node.isRoot && unlocked) ? 16 : (isSel ? 15 : 13);
 
             boolean isHov = mouseX >= x + 2 && mouseX <= x + w - 2 && mouseY >= y + 2 && mouseY <= y + h - 2
-                    && ((mouseX - nx) * (mouseX - nx) + (mouseY - ny) * (mouseY - ny) <= hitR * hitR);
+                    && ((mouseX - nx) * (mouseX - nx) + (mouseY - ny) * (mouseY - ny) <= (nodeR + 2) * (nodeR + 2));
             if (isHov) hovered = node;
 
-            UiStyle.drawStarNodeSprite(ctx, nx, ny, node.isRoot, unlocked, isHov);
+            UiStyle.drawHoloHexNode(ctx, nx, ny, nodeR, node.isRoot, unlocked, available, isSel, isHov, timeSec);
 
             if (unlocked || (WayfarerClientConfig.get().revealLockedIcons && !"NONE".equals(WayfarerClientConfig.get().uncompletedSpoilerMode))) {
                 ctx.renderItem(node.iconStack, nx - 8, ny - 8);
             } else {
-                ctx.drawCenteredString(tr, "?", nx, ny - (tr.lineHeight - 1) / 2, 0xFF8EA2C8);
+                ctx.drawCenteredString(tr, "?", nx, ny - (tr.lineHeight - 1) / 2, available ? 0xFF7ACCE8 : 0xFF566B82);
             }
 
-            if (zoom >= 0.55) {
+            if (zoom >= 0.52) {
                 Component label = getDisplayTitle(node.def, unlocked);
                 String shortLbl = label.getString();
-                if (shortLbl.length() > 9) shortLbl = shortLbl.substring(0, 8) + "…";
-                int labelY = ny + (node.isRoot && unlocked ? 19 : 16);
-                ctx.drawCenteredString(tr, shortLbl, nx, labelY, unlocked ? 0xFFFCE8A6 : 0xFF7B8CA8);
+                if (shortLbl.length() > 8) shortLbl = shortLbl.substring(0, 7) + "…";
+                int labelY = ny + nodeR + 4;
+                int lw = tr.width(shortLbl);
+                ctx.fill(nx - lw / 2 - 3, labelY - 1, nx + lw / 2 + 3, labelY + 9, unlocked ? 0xCC0A1828 : 0xAA09101C);
+                ctx.drawCenteredString(tr, shortLbl, nx, labelY,
+                    isSel ? 0xFF98FAFF : (unlocked ? 0xFFF2FCFF : (available ? 0xFF86B4CC : 0xFF5C728A)));
             }
         }
 

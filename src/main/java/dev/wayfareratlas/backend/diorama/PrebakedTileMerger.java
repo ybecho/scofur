@@ -222,6 +222,85 @@ public final class PrebakedTileMerger {
     }
 
     /**
+     * Merges prebaked base map tiles ({@code LOD 1..3}) directly from loaded map pack {@code .zip}s
+     * ({@code prebake/<dim>/lod<N>/<tu>_<tv>.omt}) into the live {@link TileStore}, clipped strictly
+     * to unlocked region polygons (+32-block feather). Works identically in Singleplayer &amp; Multiplayer!
+     * Also cascades upward to {@code LOD 3} if {@code baseLod < 3} so far-zoomed maps stay complete.
+     */
+    public static CompletableFuture<Integer> mergeRegionFromPackAsync(
+        MapLevel map,
+        TileStore liveStore,
+        java.nio.file.Path worldSaveDir,
+        String dimension,
+        RegionGridIndex index,
+        RegionGridIndex.CompiledRegion region,
+        List<RegionGridIndex.CompiledRegion> allUnlocked,
+        int baseLod
+    ) {
+        if (map == null || liveStore == null || region == null) {
+            return CompletableFuture.completedFuture(0);
+        }
+        int minY = map.minY();
+        int maxY = map.maxY();
+        Facing facing = Projection.facing();
+        int lod = Math.max(1, Math.min(3, baseLod));
+        Set<TileKey> targetKeys = tileKeysForRegionAtLod(region, minY, maxY, lod);
+        List<RegionGridIndex.CompiledRegion> effectiveUnlocked =
+            (allUnlocked == null || allUnlocked.isEmpty()) ? List.of(region) : List.copyOf(allUnlocked);
+        double featherOutward = WayfarerClientConfig.get().smoothRegionBorderMask
+            ? (index != null ? index.outwardFeatherBlocks() : DEFAULT_OUTWARD_FEATHER_BLOCKS)
+            : 0.0;
+
+        return CompletableFuture.supplyAsync(() -> {
+            Set<TileKey> refreshed = new HashSet<>();
+            for (TileKey key : targetKeys) {
+                TileStore.Saved src = NativePrebakePacker.readPackTile(worldSaveDir, dimension, key);
+                if (src == null || src.pixels() == null) {
+                    continue;
+                }
+                if (clipAndMergeTile(
+                    liveStore, index, effectiveUnlocked, facing, key,
+                    src.pixels(), src.blockLight(), src.spots(), featherOutward
+                )) {
+                    refreshed.add(key);
+                    TileKey p = key;
+                    for (int up = key.lod() + 1; up <= TileKey.MAX_LOD; up++) {
+                        p = p.parent();
+                        refreshed.add(p);
+                    }
+                }
+            }
+            // If user selected LOD 1 or LOD 2 base map, also merge LOD 3 from pack if present so far zoom is instant
+            if (lod < 3) {
+                for (TileKey k3 : tileKeysForRegionAtLod(region, minY, maxY, 3)) {
+                    TileStore.Saved s3 = NativePrebakePacker.readPackTile(worldSaveDir, dimension, k3);
+                    if (s3 != null && s3.pixels() != null && clipAndMergeTile(
+                        liveStore, index, effectiveUnlocked, facing, k3,
+                        s3.pixels(), s3.blockLight(), s3.spots(), featherOutward
+                    )) {
+                        refreshed.add(k3);
+                    }
+                }
+            }
+            if (!refreshed.isEmpty()) {
+                try {
+                    liveStore.catchUp();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                if ((Object) map instanceof MapLevelBridge bridge) {
+                    bridge.der$refreshSavedTiles(refreshed);
+                }
+                LOGGER.info(
+                    "[Wayfarer Atlas] Merged {} pack prebaked LOD {} tiles for region '{}'",
+                    refreshed.size(), lod, region.definition().id
+                );
+            }
+            return refreshed.size();
+        }, MERGE_POOL);
+    }
+
+    /**
      * O(1) direct in-memory merge for a single freshly baked urgent LOD 0 {@link TileImage}.
      * Avoids re-reading {@code prebakedStore} from disk and avoids re-scanning the entire region.
      *

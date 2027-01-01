@@ -108,7 +108,17 @@ public interface MapBackend {
     }
 
     default boolean startBatchLodPrebake(int lod, boolean overwriteExisting) {
+        return startOfflineBasePack(lod, null);
+    }
+
+    /** Starts the native-pipeline offline base map packer for LOD {@code minLod..3}, scoped to all or one region. */
+    default boolean startOfflineBasePack(int minLod, String singleRegionIdOrNull) {
         return false;
+    }
+
+    /** Human-readable summary of prebaked LOD tiers detected in loaded map packs. */
+    default String availablePackLodsSummary() {
+        return "未检测到预烘底图包";
     }
 
     default void togglePauseBatchPrebake() {}

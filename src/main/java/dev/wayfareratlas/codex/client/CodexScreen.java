@@ -178,6 +178,13 @@ public class CodexScreen extends Screen {
     // Star-Map state
     private final StarMapRenderer starMap = new StarMapRenderer();
     private boolean draggingStarMap = false;
+    private double starDragStartX = 0.0, starDragStartY = 0.0;
+    private boolean starDraggedMoved = false;
+    private int starCanvasW = 240;
+
+    // Tab transition slide animation
+    private static final long TAB_SLIDE_NS = 150_000_000L;
+    private long tabSlideStartNs = 0L;
 
     // Open / Retract animation & scroll timing
     private static final long OPEN_ANIM_NS = HoloPadAnimState.OPEN_DURATION_NS;
@@ -346,8 +353,10 @@ public class CodexScreen extends Screen {
             ctx.pose().translate(-cx, -cy, 0.0f);
         }
 
-        // 1. Draw Holo-Pad Shell
+        // 1. Draw Holo-Pad Shell + Real-Time Ambient Holographic Decorations
+        double timeSec = nowNs / 1_000_000_000.0;
         UiStyle.drawHoloShell(ctx, winX, winY, winW, winH);
+        UiStyle.drawHoloAmbientEffects(ctx, winX, winY, winW, winH, timeSec);
 
         // Suppress hover highlights underneath when a secondary modal is open or shell is animating
         int baseMouseX = (hasSecondaryModal() || animatingShell) ? -9999 : mouseX;
@@ -357,9 +366,16 @@ public class CodexScreen extends Screen {
         renderLeftRail(ctx, baseMouseX, baseMouseY);
 
         // 3. Draw Slim Top Status Bar
-        renderTopBar(ctx, baseMouseX, baseMouseY);
+        renderTopBar(ctx, baseMouseX, baseMouseY, timeSec);
 
-        // 4. Draw Active Tab Content
+        // 4. Draw Active Tab Content (with smooth 150ms slide-in on tab/category switch)
+        float slideT = tabSlideStartNs == 0L ? 1.0f : Math.min(1.0f, (nowNs - tabSlideStartNs) / (float) TAB_SLIDE_NS);
+        float slideOffsetX = (1.0f - HoloPadAnimState.easeOutCubic(slideT)) * 10.0f;
+        boolean sliding = slideOffsetX > 0.2f;
+        if (sliding) {
+            ctx.pose().pushPose();
+            ctx.pose().translate(slideOffsetX, 0.0f, 0.0f);
+        }
         SlotHitBox hoveredSlot = null;
         StarMapRenderer.LayoutNode hoveredStarNode = null;
         if (activeTab == TAB_OVERVIEW) {
@@ -369,11 +385,16 @@ public class CodexScreen extends Screen {
         } else {
             hoveredSlot = renderDataBankTab(ctx, baseMouseX, baseMouseY);
         }
+        if (sliding) {
+            ctx.pose().popPose();
+        }
 
-        // 5. Secondary Modal Layer WITH REAL-TIME GAUSSIAN BLUR BACKDROP
+        // 5. Secondary Modal Layer WITH REAL-TIME GAUSSIAN BLUR BACKDROP (elevated z=220, zero bleed-through!)
         if (hasSecondaryModal() && !animatingShell) {
             float mp = modalAnimProgress();
             HoloBlurBackdrop.renderBlurRegion(ctx, winX + 3, winY + 3, winW - 6, winH - 6, mp);
+            ctx.pose().pushPose();
+            ctx.pose().translate(0.0f, 0.0f, 220.0f);
             if (readerEntryId != null) {
                 renderReaderModal(ctx, mouseX, mouseY);
             } else if (faithSubMenuOpen) {
@@ -381,6 +402,7 @@ public class CodexScreen extends Screen {
             } else if (selectedRegionSubMenu != null) {
                 renderRegionTowersModal(ctx, mouseX, mouseY);
             }
+            ctx.pose().popPose();
         } else if (!animatingShell) {
             // 6. Floating Tooltips (only when no modal covers the screen)
             if (hoveredSlot != null) {
@@ -434,14 +456,15 @@ public class CodexScreen extends Screen {
         UiStyle.drawHoloCloseButton(ctx, bx, closeY, btnW, closeH, closeHov);
     }
 
-    private void renderTopBar(GuiGraphics ctx, int mouseX, int mouseY) {
+    private void renderTopBar(GuiGraphics ctx, int mouseX, int mouseY, double timeSec) {
         UiStyle.drawHoloPanel(ctx, topBarX, topBarY, topBarW, topBarH, 0xBB0C192A, 0x8832769A);
+        UiStyle.drawHoloEqualizer(ctx, topBarX + 6, topBarY + 6, timeSec);
         String title = switch (activeTab) {
             case TAB_OVERVIEW -> "WAYFARER HOLO-PAD  //  探索总览";
             case TAB_ADVANCEMENTS -> "WAYFARER HOLO-PAD  //  星图成就";
             default -> "WAYFARER HOLO-PAD  //  收集数据库";
         };
-        ctx.drawString(this.font, title, topBarX + 8, topBarY + 7, 0xFFE2F6FF, false);
+        ctx.drawString(this.font, title, topBarX + 22, topBarY + 7, 0xFFE2F6FF, false);
 
         branchPillRects.clear();
         branchPillIds.clear();
@@ -944,12 +967,12 @@ public class CodexScreen extends Screen {
             px += pw + 5;
         }
 
-        // Body Container
+        // Body Container (opaque deep-space glass so blurred backdrop never interferes with reading)
         int bodyX = modalX + 12;
         int bodyY = modalY + 54;
         int bodyW = modalW - 24;
         int bodyH = modalH - 84;
-        UiStyle.drawHoloPanel(ctx, bodyX, bodyY, bodyW, bodyH, 0xD00B1626, 0x882E6686);
+        UiStyle.drawHoloPanel(ctx, bodyX, bodyY, bodyW, bodyH, 0xFA0B1626, 0xAA3A7FA6);
 
         List<String> pages = ClientCodexCache.getBody(entry.id);
         if (pages == null) {
@@ -1213,10 +1236,15 @@ public class CodexScreen extends Screen {
     // ==================== TAB 1: STAR-MAP ACHIEVEMENTS ====================
 
     private StarMapRenderer.LayoutNode renderStarMapTab(GuiGraphics ctx, int mouseX, int mouseY) {
-        UiStyle.drawHoloPanel(ctx, contentX, contentY, contentW, contentH, 0xD4070D18, 0x88306C8E);
         PlayerCodexData.ClientSummaryPayload summary = ClientCodexCache.getSummary();
+        boolean showInspector = contentW >= 320;
+        int inspW = showInspector ? Math.min(138, Math.max(114, contentW / 3 - 8)) : 0;
+        starCanvasW = showInspector ? (contentW - inspW - 6) : contentW;
+
+        // Left: Cosmic Holo Star-Map Canvas
+        UiStyle.drawHoloPanel(ctx, contentX, contentY, starCanvasW, contentH, 0xDC060C18, 0x88306C8E);
         StarMapRenderer.LayoutNode hovered = starMap.render(ctx, this.font,
-            contentX + 2, contentY + 2, contentW - 4, contentH - 4,
+            contentX + 2, contentY + 2, starCanvasW - 4, contentH - 4,
             mouseX, mouseY, summary.unlockedAchievements);
 
         // Compact Holo-Pad zoom controls at bottom-left of star-map canvas
@@ -1230,6 +1258,51 @@ public class CodexScreen extends Screen {
             int tw = this.font.width(zBtns[i]);
             ctx.drawString(this.font, zBtns[i], zx + (zWs[i] - tw) / 2, zy + 4, 0xFFD8F4FF, false);
             zx += zWs[i] + 4;
+        }
+
+        // Right: Floating Holo-Pad Node Inspector Card (matches preview 3!)
+        if (showInspector) {
+            int ix = contentX + starCanvasW + 6;
+            int iy = contentY;
+            UiStyle.drawHoloPanel(ctx, ix, iy, inspW, contentH, 0xDC0A1525, 0xCC4EC4EC);
+            ctx.drawString(this.font, "NODE INSPECTOR", ix + 8, iy + 8, 0xFF66E8FF, false);
+            StarMapRenderer.LayoutNode sel = starMap.getSelectedNode();
+            if (sel != null) {
+                boolean unlocked = summary.unlockedAchievements.contains(sel.def.id);
+                String name = unlocked ? (sel.def.title != null && !sel.def.title.isBlank() ? sel.def.title : sel.def.id) : "？？？";
+                ctx.drawString(this.font, trimToWidth(name, inspW - 16), ix + 8, iy + 21, 0xFFF4FCFF, false);
+
+                // Status badge
+                String stLbl = unlocked ? "已点亮" : "未解锁";
+                int stW = this.font.width(stLbl) + 10;
+                ctx.fill(ix + 8, iy + 35, ix + 8 + stW, iy + 47, unlocked ? 0xCC164A3E : 0xAA1C2838);
+                ctx.renderOutline(ix + 8, iy + 35, stW, 12, unlocked ? 0xCC5CE8B6 : 0x88526B84);
+                ctx.drawString(this.font, stLbl, ix + 13, iy + 37, unlocked ? 0xFF88F8CE : 0xFF90A8BE, false);
+
+                ctx.fill(ix + 8, iy + 53, ix + inspW - 8, iy + 54, 0x663882A6);
+
+                int ty = iy + 60;
+                int wrapW = inspW - 16;
+                String sec1 = (sel.def.hint != null && !sel.def.hint.isBlank()) ? sel.def.hint : "点击星图节点查看详情";
+                ctx.drawString(this.font, "探索指引", ix + 8, ty, 0xFFF5CD5F, false);
+                ty += 12;
+                for (FormattedCharSequence seq : this.font.split(Component.literal(sec1), wrapW)) {
+                    if (ty > iy + contentH - 36) break;
+                    ctx.drawString(this.font, seq, ix + 8, ty, 0xFFD0E4F2, false);
+                    ty += 10;
+                }
+                if (unlocked && sel.def.lore != null && !sel.def.lore.isBlank() && ty < iy + contentH - 42) {
+                    ty += 6;
+                    ctx.drawString(this.font, "星图纪要", ix + 8, ty, 0xFF6AEBFF, false);
+                    ty += 12;
+                    for (FormattedCharSequence seq : this.font.split(Component.literal(sel.def.lore), wrapW)) {
+                        if (ty > iy + contentH - 22) break;
+                        ctx.drawString(this.font, seq, ix + 8, ty, 0xFFA4C6DC, false);
+                        ty += 10;
+                    }
+                }
+            }
+            ctx.drawString(this.font, "点击节点切换查看", ix + 8, iy + contentH - 13, 0xFF6B8DA6, false);
         }
         return hovered;
     }
@@ -1294,6 +1367,7 @@ public class CodexScreen extends Screen {
                 if (activeTab != i) {
                     playClick();
                     activeTab = i;
+                    tabSlideStartNs = System.nanoTime();
                 }
                 return true;
             }
@@ -1318,6 +1392,7 @@ public class CodexScreen extends Screen {
                         playClick();
                         selectedCategory = cid;
                         gridScrollTarget = gridScrollPx = 0.0;
+                        tabSlideStartNs = System.nanoTime();
                     }
                     return true;
                 }
@@ -1364,8 +1439,11 @@ public class CodexScreen extends Screen {
                 }
                 zx += zWs[i] + 4;
             }
-            if (mouseX >= contentX && mouseX < contentX + contentW && mouseY >= contentY && mouseY < contentY + contentH) {
+            if (mouseX >= contentX && mouseX < contentX + starCanvasW && mouseY >= contentY && mouseY < contentY + contentH) {
                 draggingStarMap = true;
+                starDragStartX = mouseX;
+                starDragStartY = mouseY;
+                starDraggedMoved = false;
                 return true;
             }
         } else if (activeTab == TAB_OVERVIEW) {
@@ -1402,6 +1480,9 @@ public class CodexScreen extends Screen {
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double dx, double dy) {
         if (!hasSecondaryModal() && activeTab == TAB_ADVANCEMENTS && draggingStarMap && button == 0) {
+            if (Math.hypot(mouseX - starDragStartX, mouseY - starDragStartY) > 3.0) {
+                starDraggedMoved = true;
+            }
             starMap.pan(dx, dy);
             return true;
         }
@@ -1410,6 +1491,15 @@ public class CodexScreen extends Screen {
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (draggingStarMap && !starDraggedMoved && activeTab == TAB_ADVANCEMENTS && !hasSecondaryModal()) {
+            PlayerCodexData.ClientSummaryPayload summary = ClientCodexCache.getSummary();
+            StarMapRenderer.LayoutNode hit = starMap.hitTest(contentX + 2, contentY + 2, starCanvasW - 4, contentH - 4,
+                mouseX, mouseY, summary.unlockedAchievements);
+            if (hit != null) {
+                playClick();
+                starMap.setSelectedNodeId(hit.def.id);
+            }
+        }
         draggingStarMap = false;
         return super.mouseReleased(mouseX, mouseY, button);
     }

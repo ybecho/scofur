@@ -3,19 +3,22 @@ package dev.wayfareratlas.backend.diorama.mixin;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.platform.TextureUtil;
 import dev.wayfareratlas.backend.diorama.CompressedTileTextures;
+import dev.wayfareratlas.config.MapThemeStyle;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Optionally allocates Diorama map tile textures using OpenGL S3TC/DXT5 (BC3) compression
- * (75% VRAM reduction) when enabled and verified compatible by {@link CompressedTileTextures}.
- * Falls back cleanly to standard RGBA8 on any unsupported driver or allocation error.
+ * 1. Optionally allocates Diorama map tile textures using OpenGL S3TC/DXT5 (BC3) compression.
+ * 2. Applies the active {@link MapThemeStyle} (Vanilla / Skyrim / Elden Ring / Stellar Blade)
+ *    to map tile ABGR pixels once at GPU upload time (0 runtime FPS cost, unified across both
+ *    prebaked base maps and live LOD 0 exploration).
  */
 @Mixin(targets = "dev.diorama.render.gpu.GlIdTexture", remap = false)
 public abstract class GlIdTextureMixin {
@@ -25,6 +28,9 @@ public abstract class GlIdTextureMixin {
 
     @Unique
     private boolean der$compressed;
+
+    @Unique
+    private boolean wa$isMapTile;
 
     @Redirect(
         method = "<init>(II)V",
@@ -43,6 +49,7 @@ public abstract class GlIdTextureMixin {
         int width,
         int height
     ) {
+        this.wa$isMapTile = CompressedTileTextures.isPendingMapTile();
         int levels = maxLevel + 1;
         if (width == height && CompressedTileTextures.consumeShouldCompress(width, levels)) {
             if (CompressedTileTextures.allocateCompressedMipChain(texId, width, levels)) {
@@ -55,9 +62,32 @@ public abstract class GlIdTextureMixin {
     }
 
     /**
-     * DXT5 (BC3) compresses in 4x4 pixel blocks. Full tile uploads (512..16 across mips 0..5)
-     * are always 4-aligned, whereas tiny 2x2 / 1x1 partial sub-patch updates on mip levels 4-5
-     * violate OpenGL's 4x4 block alignment rule. Skip those unaligned sub-patches safely.
+     * Stylizes map tile pixels once on GPU upload when a stylized {@link MapThemeStyle} is active.
+     */
+    @ModifyVariable(
+        method = "write(IIII[I)V",
+        at = @At("HEAD"),
+        argsOnly = true,
+        ordinal = 0,
+        remap = false
+    )
+    private int[] wa$stylizeTilePixels(int[] abgr) {
+        if (!this.wa$isMapTile || abgr == null || abgr.length < 64) {
+            return abgr;
+        }
+        MapThemeStyle theme = MapThemeStyle.current();
+        if (theme == MapThemeStyle.VANILLA) {
+            return abgr;
+        }
+        int edge = (int) Math.round(Math.sqrt(abgr.length));
+        if (edge < 8 || edge * edge != abgr.length) {
+            return abgr;
+        }
+        return theme.stylizeAbgrTile(abgr, edge);
+    }
+
+    /**
+     * DXT5 (BC3) compresses in 4x4 pixel blocks. Skip unaligned tiny partial sub-patches safely.
      */
     @Inject(method = "write(IIII[I)V", at = @At("HEAD"), cancellable = true, remap = false)
     private void der$guardCompressedSubWrite(int level, int x, int y, int edge, int[] abgr, CallbackInfo ci) {

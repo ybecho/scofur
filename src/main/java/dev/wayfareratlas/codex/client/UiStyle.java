@@ -1,6 +1,7 @@
 package dev.wayfareratlas.codex.client;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import dev.wayfareratlas.config.MapThemeStyle;
 import java.util.List;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -534,58 +535,153 @@ public final class UiStyle {
 
     // ==================== HOLO-PAD v1.6.0 DESIGN SYSTEM ====================
 
-    /** Chamfered dark holographic glass tablet shell (replaces stone-slate codex_shell.png). */
+    /** Chamfered translucent glass tablet shell dynamically tinted by {@link MapThemeStyle#current()}. */
     public static void drawHoloShell(GuiGraphics ctx, int x, int y, int w, int h) {
+        MapThemeStyle theme = MapThemeStyle.current();
         int cut = 6;
-        // Soft outer cyan aura
-        ctx.fill(x - 1, y + cut, x + w + 1, y + h - cut, 0x2646D8F8);
-        ctx.fill(x + cut, y - 1, x + w - cut, y + h + 1, 0x2646D8F8);
+        // Soft outer theme aura
+        ctx.fill(x - 1, y + cut, x + w + 1, y + h - cut, theme.shellGlow);
+        ctx.fill(x + cut, y - 1, x + w - cut, y + h + 1, theme.shellGlow);
 
-        // Chamfered translucent deep-space glass fill
-        fillChamferRect(ctx, x, y, w, h, cut, 0xE208111E);
+        // Chamfered translucent glass fill
+        fillChamferRect(ctx, x, y, w, h, cut, theme.shellBg);
         // Inner vertical gradient depth
-        ctx.fillGradient(x + cut, y + 1, x + w - cut, y + Math.max(12, h / 3), 0x221E4D6B, 0x0008111E);
+        ctx.fillGradient(x + cut, y + 1, x + w - cut, y + Math.max(12, h / 3),
+            0x22000000 | (theme.accentRgb & 0xFFFFFF), theme.shellBg & 0x00FFFFFF);
 
         // Subtle holographic scanlines
+        int scanCol = 0x09000000 | (theme.accentRgb & 0xFFFFFF);
         for (int sy = y + 6; sy < y + h - 6; sy += 4) {
-            ctx.fill(x + cut, sy, x + w - cut, sy + 1, 0x095AD4FF);
+            ctx.fill(x + cut, sy, x + w - cut, sy + 1, scanCol);
         }
 
-        // Crisp cyan outer neon border + inner hairline
-        outlineChamferRect(ctx, x, y, w, h, cut, 0xD848CEF5);
-        outlineChamferRect(ctx, x + 2, y + 2, w - 4, h - 4, Math.max(2, cut - 2), 0x44367EA0);
+        // Crisp outer neon/gilded border + inner hairline
+        outlineChamferRect(ctx, x, y, w, h, cut, theme.shellBorder);
+        outlineChamferRect(ctx, x + 2, y + 2, w - 4, h - 4, Math.max(2, cut - 2), 0x44000000 | (theme.accentRgb & 0xFFFFFF));
 
         // Four glowing corner calibration brackets
         int br = 10;
-        int col = 0xE878EEFF;
-        // Top-left
+        int col = 0xE8000000 | (theme.accentRgb & 0xFFFFFF);
         ctx.fill(x + cut + 2, y + 4, x + cut + 2 + br, y + 5, col);
         ctx.fill(x + 4, y + cut + 2, x + 5, y + cut + 2 + br, col);
-        // Top-right
         ctx.fill(x + w - cut - 2 - br, y + 4, x + w - cut - 2, y + 5, col);
         ctx.fill(x + w - 5, y + cut + 2, x + w - 4, y + cut + 2 + br, col);
-        // Bottom-left
         ctx.fill(x + cut + 2, y + h - 5, x + cut + 2 + br, y + h - 4, col);
         ctx.fill(x + 4, y + h - cut - 2 - br, x + 5, y + h - cut - 2, col);
-        // Bottom-right
         ctx.fill(x + w - cut - 2 - br, y + h - 5, x + w - cut - 2, y + h - 4, col);
         ctx.fill(x + w - 5, y + h - cut - 2 - br, x + w - 4, y + h - cut - 2, col);
     }
 
-    /** Sleek Holo-Pad recessed glass container. */
+    /** Sleek recessed glass container. */
     public static void drawHoloPanel(GuiGraphics ctx, int x, int y, int w, int h, int fillColor, int borderColor) {
         ctx.fill(x, y, x + w, y + h, fillColor);
         ctx.renderOutline(x, y, w, h, borderColor);
     }
 
-    /** Floating secondary Holo-Pad modal frame (drawn above Gaussian blurred backdrop). */
+    /** Floating secondary modal frame dynamically adapted to {@link MapThemeStyle#current()}. */
     public static void drawHoloModalFrame(GuiGraphics ctx, int x, int y, int w, int h) {
+        MapThemeStyle theme = MapThemeStyle.current();
         int cut = 6;
-        ctx.fill(x - 2, y + cut, x + w + 2, y + h - cut, 0x335CE6FF);
-        ctx.fill(x + cut, y - 2, x + w - cut, y + h + 2, 0x335CE6FF);
-        fillChamferRect(ctx, x, y, w, h, cut, 0xF20A1422);
-        outlineChamferRect(ctx, x, y, w, h, cut, 0xF05CE6FF);
-        outlineChamferRect(ctx, x + 2, y + 2, w - 4, h - 4, Math.max(2, cut - 2), 0x553B8BB0);
+        ctx.fill(x - 3, y + cut, x + w + 3, y + h - cut, theme.shellGlow);
+        ctx.fill(x + cut, y - 3, x + w - cut, y + h + 3, theme.shellGlow);
+        fillChamferRect(ctx, x, y, w, h, cut, 0xFC000000 | (theme.shellBg & 0xFFFFFF));
+        outlineChamferRect(ctx, x, y, w, h, cut, 0xF8000000 | (theme.accentRgb & 0xFFFFFF));
+        outlineChamferRect(ctx, x + 2, y + 2, w - 4, h - 4, Math.max(2, cut - 2), 0x66000000 | (theme.accentRgb & 0xFFFFFF));
+    }
+
+    /** Real-time dynamic ambient decoration pass tinted by {@link MapThemeStyle#current()}. */
+    public static void drawHoloAmbientEffects(GuiGraphics ctx, int x, int y, int w, int h, double timeSec) {
+        MapThemeStyle theme = MapThemeStyle.current();
+        int acc = theme.accentRgb & 0xFFFFFF;
+        int sec = theme.secondaryRgb & 0xFFFFFF;
+        int cut = 6;
+
+        double wavePhase = (timeSec * 0.21) % 1.0;
+        int wy = y + cut + (int) ((h - cut * 2) * wavePhase);
+        ctx.fill(x + cut, Math.max(y + cut, wy - 7), x + w - cut, Math.min(y + h - cut, wy + 7), 0x0B000000 | acc);
+        ctx.fill(x + cut, Math.max(y + cut, wy - 2), x + w - cut, Math.min(y + h - cut, wy + 2), 0x16000000 | acc);
+        ctx.fill(x + cut, wy, x + w - cut, wy + 1, 0x26000000 | acc);
+
+        int spanX = Math.max(20, w - cut * 2);
+        int streakW = Math.max(24, w / 8);
+        int topPos = x + cut + (int) (((timeSec * 0.16) % 1.0) * (spanX - streakW));
+        int botPos = x + w - cut - streakW - (int) (((timeSec * 0.16 + 0.5) % 1.0) * (spanX - streakW));
+        ctx.fill(topPos, y, topPos + streakW, y + 2, 0xBB000000 | acc);
+        ctx.fill(botPos, y + h - 2, botPos + streakW, y + h, 0xBB000000 | acc);
+
+        for (int i = 0; i < 18; i++) {
+            double seedX = ((i * 73 + 19) % 97) / 97.0;
+            double speed = 0.035 + (i % 5) * 0.012;
+            double pyFrac = 1.0 - ((timeSec * speed + i * 0.17) % 1.0);
+            int mx = x + 10 + (int) (seedX * (w - 20));
+            int my = y + 10 + (int) (pyFrac * (h - 20));
+            int alpha = (int) (24 + 34 * Math.sin(pyFrac * Math.PI));
+            int rgb = (i % 4 == 0) ? sec : acc;
+            int sz = (i % 3 == 0) ? 2 : 1;
+            ctx.fill(mx, my, mx + sz, my + sz, (alpha << 24) | rgb);
+        }
+
+        float pulse = 0.5f + 0.5f * (float) Math.sin(timeSec * 3.2);
+        int pa = (int) (110 + 135 * pulse);
+        int pCol = (pa << 24) | acc;
+        ctx.fill(x + cut + 1, y + 3, x + cut + 4, y + 6, pCol);
+        ctx.fill(x + w - cut - 4, y + 3, x + w - cut - 1, y + 6, pCol);
+        ctx.fill(x + cut + 1, y + h - 6, x + cut + 4, y + h - 3, pCol);
+        ctx.fill(x + w - cut - 4, y + h - 6, x + w - cut - 1, y + h - 3, pCol);
+    }
+
+    /** Mini animated 4-bar telemetry equalizer tinted by active theme. */
+    public static void drawHoloEqualizer(GuiGraphics ctx, int x, int y, double timeSec) {
+        int acc = MapThemeStyle.current().accentRgb & 0xFFFFFF;
+        for (int i = 0; i < 4; i++) {
+            float v = 0.35f + 0.65f * (0.5f + 0.5f * (float) Math.sin(timeSec * (3.6 + i * 1.1) + i * 1.7));
+            int bh = Math.max(2, Math.round(9.0f * v));
+            int bx = x + i * 3;
+            ctx.fill(bx, y + (9 - bh), bx + 2, y + 9, 0xCC000000 | acc);
+        }
+    }
+
+    /**
+     * Holo-Pad futuristic hexagonal star-map node (replaces old bronze codex_nodes.png circles).
+     */
+    public static void drawHoloHexNode(GuiGraphics ctx, int cx, int cy, int r, boolean isRoot,
+                                       boolean unlocked, boolean available, boolean selected,
+                                       boolean hovered, double timeSec) {
+        float pulse = 0.5f + 0.5f * (float) Math.sin(timeSec * 3.4);
+
+        // Outer pulsing halo for root / selected / hovered
+        if (selected || hovered || (isRoot && unlocked)) {
+            int haloR = r + 3 + (selected ? Math.round(pulse * 2.0f) : 0);
+            int haloCol = isRoot ? 0x66F5CD5F : (selected ? 0x887CF2FF : 0x555CE0FF);
+            drawAstrolabeRing(ctx, cx, cy, haloR, haloCol);
+        }
+
+        int fillCol;
+        int rimCol;
+        if (isRoot && unlocked) {
+            fillCol = hovered ? 0xEE3E3014 : 0xE62E2410;
+            rimCol = 0xFFFAD664;
+        } else if (unlocked) {
+            fillCol = (hovered || selected) ? 0xEE184B6E : 0xE210344E;
+            rimCol = (hovered || selected) ? 0xFF98FAFF : 0xFF5CE4FF;
+        } else if (available) {
+            fillCol = hovered ? 0xDC163048 : 0xCC0E2034;
+            int a = (int) (145 + 75 * pulse);
+            rimCol = (a << 24) | 0x5CC0E8;
+        } else {
+            fillCol = hovered ? 0xC8141E2C : 0xB80C121D;
+            rimCol = hovered ? 0xAA56728C : 0x8832445A;
+        }
+
+        // Crisp octagonal/hexagonal chamfered badge centered at (cx, cy)
+        int size = r * 2;
+        int cut = Math.max(4, r / 2);
+        fillChamferRect(ctx, cx - r, cy - r, size, size, cut, fillCol);
+        outlineChamferRect(ctx, cx - r, cy - r, size, size, cut, rimCol);
+        if (unlocked) {
+            outlineChamferRect(ctx, cx - r + 2, cy - r + 2, size - 4, size - 4, Math.max(2, cut - 2),
+                isRoot ? 0x55FCE490 : 0x5588F4FF);
+        }
     }
 
     /** Compact left-rail vertical navigation button (0=Overview compass, 1=StarMap star, 2=Database grid). */

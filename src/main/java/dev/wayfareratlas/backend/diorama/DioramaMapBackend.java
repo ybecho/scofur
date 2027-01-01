@@ -13,9 +13,11 @@ import dev.wayfareratlas.config.WayfarerClientConfig;
 import dev.wayfareratlas.legend.MapLayerConfig;
 import dev.wayfareratlas.region.ExploredChunkStore;
 import dev.wayfareratlas.region.RegionGridIndex;
+import java.nio.file.Path;
 import java.util.List;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.level.storage.LevelResource;
 
 /**
  * Self-contained optional Diorama 0.16+ {@link MapBackend} adapter.
@@ -111,15 +113,15 @@ public final class DioramaMapBackend implements MapBackend {
         if (session == null || session.map() == null) return;
         MapLevel map = session.map();
         TileStore liveStore = map.savedMap();
-        SilentPrebakeManager prebaker = SilentPrebakeManager.active();
-        if (liveStore != null && prebaker != null) {
-            PrebakedTileMerger.mergeRegionAsync(map, liveStore, prebaker.prebakedStore(), index, region, allUnlocked)
-                .thenAccept(missing -> {
-                    if (!missing.isEmpty()) {
-                        prebaker.prioritizeTiles(missing, region);
-                    }
-                });
-        }
+        if (liveStore == null) return;
+        Minecraft mc = Minecraft.getInstance();
+        Path worldDir = mc.getSingleplayerServer() != null
+            ? mc.getSingleplayerServer().getWorldPath(LevelResource.ROOT)
+            : null;
+        String dim = mc.level != null ? mc.level.dimension().location().toString() : "minecraft:overworld";
+        PrebakedTileMerger.mergeRegionFromPackAsync(
+            map, liveStore, worldDir, dim, index, region, allUnlocked, AtlasTilePolicy.overviewBaseLod()
+        );
     }
 
     @Override
@@ -165,40 +167,42 @@ public final class DioramaMapBackend implements MapBackend {
 
     @Override
     public String prebakeProgressSummary() {
-        SilentPrebakeManager pre = SilentPrebakeManager.active();
-        if (pre == null) return "未运行（仅单人存档启用）";
-        return pre.bakedCount() + " / " + pre.totalPlannedCount() + " 瓦片";
+        return availablePackLodsSummary();
+    }
+
+    @Override
+    public String availablePackLodsSummary() {
+        Minecraft mc = Minecraft.getInstance();
+        Path worldDir = mc.getSingleplayerServer() != null
+            ? mc.getSingleplayerServer().getWorldPath(LevelResource.ROOT)
+            : null;
+        String dim = mc.level != null ? mc.level.dimension().location().toString() : "minecraft:overworld";
+        return NativePrebakePacker.availablePackLodsSummary(worldDir, dim);
     }
 
     @Override
     public PrebakeStatus batchPrebakeStatus() {
-        SilentPrebakeManager pre = SilentPrebakeManager.active();
-        if (pre == null) {
-            return PrebakeStatus.unavailable("请先进入单人存档（本地 .mca 可读）");
-        }
-        return pre.batchPrebakeStatus();
+        return NativePrebakePacker.status();
     }
 
     @Override
     public boolean startBatchLodPrebake(int lod, boolean overwriteExisting) {
-        SilentPrebakeManager pre = SilentPrebakeManager.active();
-        return pre != null && pre.startBatchLodPrebake(lod, overwriteExisting);
+        return NativePrebakePacker.startOfflinePack(lod, null);
+    }
+
+    @Override
+    public boolean startOfflineBasePack(int minLod, String singleRegionIdOrNull) {
+        return NativePrebakePacker.startOfflinePack(minLod, singleRegionIdOrNull);
     }
 
     @Override
     public void togglePauseBatchPrebake() {
-        SilentPrebakeManager pre = SilentPrebakeManager.active();
-        if (pre != null) {
-            pre.togglePauseBatchPrebake();
-        }
+        NativePrebakePacker.togglePause();
     }
 
     @Override
     public void cancelBatchPrebake() {
-        SilentPrebakeManager pre = SilentPrebakeManager.active();
-        if (pre != null) {
-            pre.cancelBatchPrebake();
-        }
+        NativePrebakePacker.cancel();
     }
 
     @Override
@@ -262,12 +266,11 @@ public final class DioramaMapBackend implements MapBackend {
         WayfarerClientConfig cfg = WayfarerClientConfig.get();
         HardwareProfiler.HardwareInfo hw = HardwareProfiler.current();
         HardwareProfiler.UsageEstimate est = HardwareProfiler.estimate(cfg);
-        SilentPrebakeManager pre = SilentPrebakeManager.active();
-        String preInfo = pre != null ? (pre.bakedCount() + "/" + pre.totalPlannedCount()) : "off";
         return String.format(
-            "diorama(pinLOD=%d..11, stream=%d, est12K=%.0fMB[%s], DXT5=%s(%s), prebake=%s)",
-            cfg.pinnedMinLod, cfg.maxStreamingTiles, est.totalVramMb(), est.risk(),
-            cfg.gpuTextureCompression, hw.compressionSupported() ? "ok" : "unsupported", preInfo
+            "diorama(baseLOD=%d, pinLOD=%d..11, stream=%d, theme=%s, est12K=%.0fMB[%s], DXT5=%s(%s))",
+            cfg.packBaseMapLod, cfg.pinnedMinLod, cfg.maxStreamingTiles, cfg.mapTheme,
+            est.totalVramMb(), est.risk(),
+            cfg.gpuTextureCompression, hw.compressionSupported() ? "ok" : "unsupported"
         );
     }
 }

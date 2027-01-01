@@ -63,9 +63,13 @@ public final class WayfarerClientConfig {
     public int heatmapOpacity = 55;
     public int heatmapResolution = 128;
 
-    // --- Region Reveal, Pre-baking, Interceptors & Cinematic ---
+    // --- Region Reveal, Base Map LOD, Visual Theme, Interceptors & Cinematic ---
     public boolean regionSystemEnabled = true;
-    public boolean backgroundPrebakeEnabled = true;
+    /** Target base map LOD read from map pack prebake/ (1 = HD, 2 = Balanced, 3 = Lightweight). */
+    public int packBaseMapLod = 3;
+    /** Unified visual theme: VANILLA | SKYRIM | ELDEN_RING | STELLAR_BLADE */
+    public String mapTheme = "VANILLA";
+    public boolean backgroundPrebakeEnabled = false;
     public boolean prebakeInWorldSave = true;
     public boolean unlockCinematicEnabled = true;
     public boolean interceptFirstFunctionWarp = true;
@@ -180,19 +184,37 @@ public final class WayfarerClientConfig {
     public void resetTabDefaults(int tab) {
         WayfarerClientConfig def = new WayfarerClientConfig();
         switch (tab) {
-            case 0 -> { // Explore & Map + Minimap Immersion
+            case 0 -> { // Explore & Gameplay (Tab 0 in v1.7.0)
                 this.enabled = def.enabled;
                 this.radiusChunks = def.radiusChunks;
                 this.circular = def.circular;
                 this.allowExploredUpdates = def.allowExploredUpdates;
+                this.regionSystemEnabled = def.regionSystemEnabled;
+                this.smoothRegionBorderMask = def.smoothRegionBorderMask;
+                this.packBaseMapLod = def.packBaseMapLod;
+            }
+            case 1 -> { // UI & Display (Tab 1 in v1.7.0)
+                this.mapTheme = def.mapTheme;
                 this.heatmapEnabled = def.heatmapEnabled;
                 this.heatmapOpacity = def.heatmapOpacity;
                 this.showRegionBorderLines = def.showRegionBorderLines;
                 this.showRegionNameWatermarks = def.showRegionNameWatermarks;
                 this.minimapRequireCodex = def.minimapRequireCodex;
                 this.minimapHideOnF3 = def.minimapHideOnF3;
+                this.uncompletedSpoilerMode = def.uncompletedSpoilerMode;
+                this.revealLockedIcons = def.revealLockedIcons;
+                this.coordinateDisplayMode = def.coordinateDisplayMode;
+                this.showFoundLocation = def.showFoundLocation;
+                this.showInventoryButton = def.showInventoryButton;
+                this.showPauseMenuButton = def.showPauseMenuButton;
+                this.customMapButtonLayout = def.customMapButtonLayout;
+                this.mapButtons = defaultMapButtons();
             }
-            case 1 -> { // VRAM & LOD
+            case 2 -> { // Dev & PC VRAM (Tab 2 in v1.7.0)
+                this.devDisableFog = false;
+                this.devForcedLod = -1;
+                this.unlockCinematicEnabled = def.unlockCinematicEnabled;
+                this.interceptFirstFunctionWarp = def.interceptFirstFunctionWarp;
                 this.cacheOptimizeEnabled = def.cacheOptimizeEnabled;
                 this.pinnedMinLod = def.pinnedMinLod;
                 this.maxStreamingTiles = def.maxStreamingTiles;
@@ -200,30 +222,6 @@ public final class WayfarerClientConfig {
                 this.gpuCompressOverviewOnly = def.gpuCompressOverviewOnly;
                 this.autoSafetyGuard = def.autoSafetyGuard;
                 this.persistentHdRegions = new LinkedHashMap<>();
-            }
-            case 2 -> { // Regions & Cinematic
-                this.regionSystemEnabled = def.regionSystemEnabled;
-                this.smoothRegionBorderMask = def.smoothRegionBorderMask;
-                this.backgroundPrebakeEnabled = def.backgroundPrebakeEnabled;
-                this.prebakeInWorldSave = def.prebakeInWorldSave;
-                this.unlockCinematicEnabled = def.unlockCinematicEnabled;
-                this.interceptFirstFunctionWarp = def.interceptFirstFunctionWarp;
-            }
-            case 3 -> { // Codex
-                this.uncompletedSpoilerMode = def.uncompletedSpoilerMode;
-                this.revealLockedIcons = def.revealLockedIcons;
-                this.coordinateDisplayMode = def.coordinateDisplayMode;
-                this.showFoundLocation = def.showFoundLocation;
-                this.showInventoryButton = def.showInventoryButton;
-                this.showPauseMenuButton = def.showPauseMenuButton;
-            }
-            case 4 -> { // Map Button Layout
-                this.customMapButtonLayout = def.customMapButtonLayout;
-                this.mapButtons = defaultMapButtons();
-            }
-            case 5 -> { // Dev
-                this.devDisableFog = false;
-                this.devForcedLod = -1;
             }
             default -> {}
         }

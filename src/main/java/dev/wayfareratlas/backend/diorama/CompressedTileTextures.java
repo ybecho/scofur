@@ -42,6 +42,12 @@ public final class CompressedTileTextures {
         PENDING_LABEL.remove();
     }
 
+    /** Returns {@code true} if the texture currently being allocated is a Diorama map tile (not fog/mask/light). */
+    public static boolean isPendingMapTile() {
+        String lbl = PENDING_LABEL.get();
+        return lbl != null && (lbl.startsWith("diorama/tile") || lbl.contains("tile"));
+    }
+
     public static boolean isSupported() {
         return supported;
     }

@@ -18,7 +18,7 @@ import net.minecraft.util.Mth;
  * exploration visibility, and developer override decisions.
  *
  * <p>Eliminates scattered, conflicting LOD checks across {@code MapLevelMixin},
- * {@code MapViewportMixin}, {@code SilentPrebakeManager}, and {@code PrebakedTileMerger}.
+ * {@code MapViewportMixin}, {@code NativePrebakePacker}, and {@code PrebakedTileMerger}.
  * Future P1 per-region persistent HD pinning hooks cleanly into {@link #isPinned(TileKey)}.
  */
 public final class AtlasTilePolicy {
@@ -101,11 +101,43 @@ public final class AtlasTilePolicy {
     }
 
     /**
-     * Returns the target Top-Down overview base LOD used for instant region unlocks and
-     * background silent pre-baking (clamped to {@code 2..4}, honoring {@code pinnedMinLod}).
+     * Returns the target base map LOD ({@code 1..3}) selected by the user for map-pack prebaked base tiles.
      */
     public static int overviewBaseLod() {
-        return Mth.clamp(WayfarerClientConfig.get().pinnedMinLod, 2, 4);
+        return Mth.clamp(WayfarerClientConfig.get().packBaseMapLod, 1, 3);
+    }
+
+    /**
+     * Dynamic per-region write cutoff for real-time Diorama shrinking:
+     * returns {@code true} if {@code key} (at {@code lod >= baseLod}) sits entirely inside an
+     * already-unlocked region where the map pack's complete base map is authoritative — preventing
+     * redundant CPU/disk shrink overhead while still allowing walked chunks in LOCKED regions
+     * to shrink up to LOD 3 normally so zooming out never hides on-foot exploration.
+     */
+    public static boolean shouldSkipShrinkForUnlockedBase(TileKey key) {
+        if (key == null || key.isCave() || key.lod() < overviewBaseLod()) {
+            return false;
+        }
+        ExploredChunkStore store = ExploredChunkStore.active();
+        if (store == null || store.unlockedRegionsSnapshot().isEmpty()) {
+            return false;
+        }
+        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+        String dim = mc != null && mc.level != null ? mc.level.dimension().location().toString() : "minecraft:overworld";
+        RegionGridIndex index = RegionRegistry.indexFor(dim);
+        if (index.isEmpty()) {
+            return false;
+        }
+        double units = (double) Projection.TILE_UNITS * (1 << key.lod());
+        double centerU = (key.tileU() + 0.5) * units;
+        double centerV = (key.tileV() + 0.5) * units;
+        int tx = (int) Math.floor(centerU);
+        int tz = (int) Math.floor(Projection.zAt(centerV, 68.0));
+        Facing facing = Projection.facing();
+        int wx = facing.worldBlockX(tx, tz);
+        int wz = facing.worldBlockZ(tx, tz);
+        RegionGridIndex.CompiledRegion region = index.regionAtBlock(wx, wz);
+        return region != null && store.isRegionUnlocked(region.definition().id);
     }
 
     /**
