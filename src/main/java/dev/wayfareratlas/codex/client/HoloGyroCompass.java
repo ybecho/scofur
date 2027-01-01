@@ -193,22 +193,8 @@ public final class HoloGyroCompass {
         String titleStr = (lastLabel == null || lastLabel.isBlank()) ? "目标" : lastLabel;
         String infoText = titleStr + "  ·  " + lastDistText;
         float infoScale = 0.86f;
-        int infoW = Math.round(font.width(infoText) * infoScale);
 
-        // ===== 1. SOFT CONNECTED BORDERLESS BACKDROP (links waveform & info text seamlessly!) =====
-        int plateHalfW = Math.max(Math.round((totalW * 0.5f + 10.0f) * easeU), Math.round((infoW * 0.5f + 14.0f) * easeU));
-        int plateTop = Math.round(baseY - 17.0f);
-        int plateBot = Math.round(baseY + 25.0f);
-        int plateAlpha = Math.round(0x78 * easeU);
-        if (plateHalfW > 6 && plateAlpha > 4) {
-            int bgRgb = MapThemeStyle.current().shellBg & 0xFFFFFF;
-            // Soft horizontally tapered translucent backdrop (no hard border box!)
-            UiStyle.fillRoundedRect(ctx, Math.round(cx - plateHalfW), plateTop, plateHalfW * 2, plateBot - plateTop, 6, (plateAlpha << 24) | bgRgb);
-            int coreHalfW = Math.max(4, Math.round(plateHalfW * 0.72f));
-            UiStyle.fillRoundedRect(ctx, Math.round(cx - coreHalfW), plateTop + 2, coreHalfW * 2, plateBot - plateTop - 4, 5, (Math.round(0x30 * easeU) << 24) | bgRgb);
-        }
-
-        // ===== 2. TETRA HOLOGRAPHIC SOUND-WAVE ARRAY + INTEGRATED GYROSCOPE ARROW (1 GPU DRAWCALL) =====
+        // ===== 1. TETRA HOLOGRAPHIC SOUND-WAVE ARRAY + INTEGRATED GYROSCOPE ARROW (1 GPU DRAWCALL) =====
         UiStyle.StarBatch b = new UiStyle.StarBatch(ctx);
         double timeS = nowNs * 1.0e-9 * 3.0;
 
@@ -301,11 +287,16 @@ public final class HoloGyroCompass {
 
         b.flush();
 
-        // ===== 4. BORDERLESS FLOATING TARGET LABEL & DISTANCE (CONNECTED DIRECTLY BELOW WAVEFORM) =====
-        int textAlpha = Math.round(235 * easeU);
+        // ===== 3. FLOATING TARGET LABEL & DISTANCE (PURE TEXT WITH SHADOW, ZERO BACKDROP) =====
+        int textAlpha = Math.round(240 * easeU);
         if (textAlpha > 10) {
-            int textCol = (textAlpha << 24) | 0xE6F6FF;
-            UiStyle.drawScaledCenteredString(ctx, font, infoText, cx, baseY + 14.5f, infoScale, textCol);
+            int textCol = (textAlpha << 24) | 0xECF8FF;
+            float w = font.width(infoText) * infoScale;
+            ctx.pose().pushPose();
+            ctx.pose().translate(cx - w * 0.5f, baseY + 14.5f, 0.0f);
+            ctx.pose().scale(infoScale, infoScale, 1.0f);
+            ctx.drawString(font, infoText, 0, 0, textCol, true);
+            ctx.pose().popPose();
         }
     }
 
