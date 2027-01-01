@@ -1,5 +1,5 @@
 {
-  "credit": "Wayfarer Atlas 3D Handheld Celestial Pad",
+  "credit": "Wayfarer Atlas v1.6.1 3D Handheld Holo-Pad",
   "gui_light": "front",
   "textures": {
     "pad": "wayfarer_atlas:item/wayfarer_codex",
@@ -7,10 +7,10 @@
   },
   "elements": [
     {
-      "name": "pad_body",
+      "name": "holo_screen_core",
       "shade": false,
-      "from": [2, 1, 7.25],
-      "to": [14, 15, 8.75],
+      "from": [2.2, 1.4, 7.55],
+      "to": [13.8, 14.6, 8.45],
       "faces": {
         "south": {"uv": [0, 0, 8, 8], "texture": "#pad"},
         "north": {"uv": [8, 0, 16, 8], "texture": "#pad"},
@@ -21,9 +21,19 @@
       }
     },
     {
-      "name": "bezel_top",
-      "from": [1.75, 13.85, 7.1],
-      "to": [14.25, 15.2, 8.95],
+      "name": "floating_holo_projection",
+      "shade": false,
+      "from": [2.6, 2.2, 8.75],
+      "to": [13.4, 13.8, 8.82],
+      "faces": {
+        "south": {"uv": [0, 12, 8, 16], "texture": "#pad"},
+        "north": {"uv": [0, 12, 8, 16], "texture": "#pad"}
+      }
+    },
+    {
+      "name": "frame_top",
+      "from": [2.0, 14.2, 7.4],
+      "to": [14.0, 15.1, 8.6],
       "faces": {
         "south": {"uv": [12, 8, 16, 12], "texture": "#pad"},
         "north": {"uv": [12, 8, 16, 12], "texture": "#pad"},
@@ -34,9 +44,9 @@
       }
     },
     {
-      "name": "bezel_bottom",
-      "from": [1.75, 0.8, 7.1],
-      "to": [14.25, 1.95, 8.95],
+      "name": "frame_bottom",
+      "from": [2.0, 0.9, 7.4],
+      "to": [14.0, 1.8, 8.6],
       "faces": {
         "south": {"uv": [12, 8, 16, 12], "texture": "#pad"},
         "north": {"uv": [12, 8, 16, 12], "texture": "#pad"},
@@ -47,9 +57,9 @@
       }
     },
     {
-      "name": "bezel_left",
-      "from": [1.75, 1.95, 7.1],
-      "to": [2.85, 13.85, 8.95],
+      "name": "frame_left",
+      "from": [1.85, 1.8, 7.4],
+      "to": [2.65, 14.2, 8.6],
       "faces": {
         "south": {"uv": [12, 8, 16, 12], "texture": "#pad"},
         "north": {"uv": [12, 8, 16, 12], "texture": "#pad"},
@@ -60,9 +70,9 @@
       }
     },
     {
-      "name": "bezel_right",
-      "from": [13.15, 1.95, 7.1],
-      "to": [14.25, 13.85, 8.95],
+      "name": "frame_right",
+      "from": [13.35, 1.8, 7.4],
+      "to": [14.15, 14.2, 8.6],
       "faces": {
         "south": {"uv": [12, 8, 16, 12], "texture": "#pad"},
         "north": {"uv": [12, 8, 16, 12], "texture": "#pad"},
@@ -73,23 +83,10 @@
       }
     },
     {
-      "name": "top_compass_plaque",
-      "from": [6.2, 14.35, 7.0],
-      "to": [9.8, 15.6, 9.05],
-      "faces": {
-        "south": {"uv": [12, 8, 16, 12], "texture": "#pad"},
-        "north": {"uv": [12, 8, 16, 12], "texture": "#pad"},
-        "east":  {"uv": [12, 8, 16, 12], "texture": "#pad"},
-        "west":  {"uv": [12, 8, 16, 12], "texture": "#pad"},
-        "up":    {"uv": [12, 8, 16, 12], "texture": "#pad"},
-        "down":  {"uv": [12, 8, 16, 12], "texture": "#pad"}
-      }
-    },
-    {
-      "name": "gem_tl",
+      "name": "emitter_bar_top",
       "shade": false,
-      "from": [1.5, 14.1, 7.0],
-      "to": [2.6, 15.35, 9.1],
+      "from": [5.6, 14.7, 7.35],
+      "to": [10.4, 15.3, 8.68],
       "faces": {
         "south": {"uv": [8, 8, 12, 12], "texture": "#pad"},
         "north": {"uv": [8, 8, 12, 12], "texture": "#pad"},
@@ -100,10 +97,10 @@
       }
     },
     {
-      "name": "gem_tr",
+      "name": "led_tl",
       "shade": false,
-      "from": [13.4, 14.1, 7.0],
-      "to": [14.5, 15.35, 9.1],
+      "from": [1.7, 14.2, 7.35],
+      "to": [2.45, 15.15, 8.7],
       "faces": {
         "south": {"uv": [8, 8, 12, 12], "texture": "#pad"},
         "north": {"uv": [8, 8, 12, 12], "texture": "#pad"},
@@ -114,10 +111,10 @@
       }
     },
     {
-      "name": "gem_bl",
+      "name": "led_tr",
       "shade": false,
-      "from": [1.5, 0.65, 7.0],
-      "to": [2.6, 1.9, 9.1],
+      "from": [13.55, 14.2, 7.35],
+      "to": [14.3, 15.15, 8.7],
       "faces": {
         "south": {"uv": [8, 8, 12, 12], "texture": "#pad"},
         "north": {"uv": [8, 8, 12, 12], "texture": "#pad"},
@@ -128,10 +125,24 @@
       }
     },
     {
-      "name": "gem_br",
+      "name": "led_bl",
       "shade": false,
-      "from": [13.4, 0.65, 7.0],
-      "to": [14.5, 1.9, 9.1],
+      "from": [1.7, 0.85, 7.35],
+      "to": [2.45, 1.8, 8.7],
+      "faces": {
+        "south": {"uv": [8, 8, 12, 12], "texture": "#pad"},
+        "north": {"uv": [8, 8, 12, 12], "texture": "#pad"},
+        "east":  {"uv": [8, 8, 12, 12], "texture": "#pad"},
+        "west":  {"uv": [8, 8, 12, 12], "texture": "#pad"},
+        "up":    {"uv": [8, 8, 12, 12], "texture": "#pad"},
+        "down":  {"uv": [8, 8, 12, 12], "texture": "#pad"}
+      }
+    },
+    {
+      "name": "led_br",
+      "shade": false,
+      "from": [13.55, 0.85, 7.35],
+      "to": [14.3, 1.8, 8.7],
       "faces": {
         "south": {"uv": [8, 8, 12, 12], "texture": "#pad"},
         "north": {"uv": [8, 8, 12, 12], "texture": "#pad"},
@@ -144,39 +155,39 @@
   ],
   "display": {
     "firstperson_righthand": {
-      "rotation": [-16, -14, 5],
-      "translation": [1.5, 2.2, -1.2],
-      "scale": [0.68, 0.68, 0.68]
+      "rotation": [-14, -16, 4],
+      "translation": [1.6, 2.4, -1.0],
+      "scale": [0.70, 0.70, 0.70]
     },
     "firstperson_lefthand": {
-      "rotation": [-16, 14, -5],
-      "translation": [1.5, 2.2, -1.2],
-      "scale": [0.68, 0.68, 0.68]
+      "rotation": [-14, 16, -4],
+      "translation": [1.6, 2.4, -1.0],
+      "scale": [0.70, 0.70, 0.70]
     },
     "thirdperson_righthand": {
-      "rotation": [62, 14, 0],
+      "rotation": [60, 14, 0],
       "translation": [0, 3.0, 1.5],
-      "scale": [0.55, 0.55, 0.55]
+      "scale": [0.56, 0.56, 0.56]
     },
     "thirdperson_lefthand": {
-      "rotation": [62, -14, 0],
+      "rotation": [60, -14, 0],
       "translation": [0, 3.0, 1.5],
-      "scale": [0.55, 0.55, 0.55]
+      "scale": [0.56, 0.56, 0.56]
     },
     "gui": {
-      "rotation": [12, -18, 0],
+      "rotation": [12, -20, 0],
       "translation": [0, 0, 0],
-      "scale": [0.95, 0.95, 0.95]
+      "scale": [0.96, 0.96, 0.96]
     },
     "ground": {
       "rotation": [0, 0, 0],
       "translation": [0, 2.5, 0],
-      "scale": [0.5, 0.5, 0.5]
+      "scale": [0.52, 0.52, 0.52]
     },
     "fixed": {
       "rotation": [0, 0, 0],
       "translation": [0, 0, -0.5],
-      "scale": [0.85, 0.85, 0.85]
+      "scale": [0.86, 0.86, 0.86]
     }
   }
 }

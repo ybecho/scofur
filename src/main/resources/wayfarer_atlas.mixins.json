@@ -14,7 +14,8 @@
     "MerchantScreenMixin",
     "GameRendererMixin",
     "GuiMixin",
-    "LevelRendererMixin"
+    "LevelRendererMixin",
+    "ItemInHandRendererMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -1,6 +1,8 @@
 package dev.wayfareratlas.codex.client;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import java.util.List;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.resources.ResourceLocation;
 
@@ -527,6 +529,272 @@ public final class UiStyle {
                 x--;
                 err += 2 * (y - x + 1);
             }
+        }
+    }
+
+    // ==================== HOLO-PAD v1.6.0 DESIGN SYSTEM ====================
+
+    /** Chamfered dark holographic glass tablet shell (replaces stone-slate codex_shell.png). */
+    public static void drawHoloShell(GuiGraphics ctx, int x, int y, int w, int h) {
+        int cut = 6;
+        // Soft outer cyan aura
+        ctx.fill(x - 1, y + cut, x + w + 1, y + h - cut, 0x2646D8F8);
+        ctx.fill(x + cut, y - 1, x + w - cut, y + h + 1, 0x2646D8F8);
+
+        // Chamfered translucent deep-space glass fill
+        fillChamferRect(ctx, x, y, w, h, cut, 0xE208111E);
+        // Inner vertical gradient depth
+        ctx.fillGradient(x + cut, y + 1, x + w - cut, y + Math.max(12, h / 3), 0x221E4D6B, 0x0008111E);
+
+        // Subtle holographic scanlines
+        for (int sy = y + 6; sy < y + h - 6; sy += 4) {
+            ctx.fill(x + cut, sy, x + w - cut, sy + 1, 0x095AD4FF);
+        }
+
+        // Crisp cyan outer neon border + inner hairline
+        outlineChamferRect(ctx, x, y, w, h, cut, 0xD848CEF5);
+        outlineChamferRect(ctx, x + 2, y + 2, w - 4, h - 4, Math.max(2, cut - 2), 0x44367EA0);
+
+        // Four glowing corner calibration brackets
+        int br = 10;
+        int col = 0xE878EEFF;
+        // Top-left
+        ctx.fill(x + cut + 2, y + 4, x + cut + 2 + br, y + 5, col);
+        ctx.fill(x + 4, y + cut + 2, x + 5, y + cut + 2 + br, col);
+        // Top-right
+        ctx.fill(x + w - cut - 2 - br, y + 4, x + w - cut - 2, y + 5, col);
+        ctx.fill(x + w - 5, y + cut + 2, x + w - 4, y + cut + 2 + br, col);
+        // Bottom-left
+        ctx.fill(x + cut + 2, y + h - 5, x + cut + 2 + br, y + h - 4, col);
+        ctx.fill(x + 4, y + h - cut - 2 - br, x + 5, y + h - cut - 2, col);
+        // Bottom-right
+        ctx.fill(x + w - cut - 2 - br, y + h - 5, x + w - cut - 2, y + h - 4, col);
+        ctx.fill(x + w - 5, y + h - cut - 2 - br, x + w - 4, y + h - cut - 2, col);
+    }
+
+    /** Sleek Holo-Pad recessed glass container. */
+    public static void drawHoloPanel(GuiGraphics ctx, int x, int y, int w, int h, int fillColor, int borderColor) {
+        ctx.fill(x, y, x + w, y + h, fillColor);
+        ctx.renderOutline(x, y, w, h, borderColor);
+    }
+
+    /** Floating secondary Holo-Pad modal frame (drawn above Gaussian blurred backdrop). */
+    public static void drawHoloModalFrame(GuiGraphics ctx, int x, int y, int w, int h) {
+        int cut = 6;
+        ctx.fill(x - 2, y + cut, x + w + 2, y + h - cut, 0x335CE6FF);
+        ctx.fill(x + cut, y - 2, x + w - cut, y + h + 2, 0x335CE6FF);
+        fillChamferRect(ctx, x, y, w, h, cut, 0xF20A1422);
+        outlineChamferRect(ctx, x, y, w, h, cut, 0xF05CE6FF);
+        outlineChamferRect(ctx, x + 2, y + 2, w - 4, h - 4, Math.max(2, cut - 2), 0x553B8BB0);
+    }
+
+    /** Compact left-rail vertical navigation button (0=Overview compass, 1=StarMap star, 2=Database grid). */
+    public static void drawHoloRailTab(GuiGraphics ctx, Font font, int x, int y, int w, int h,
+                                       int kind, String label, boolean selected, boolean hovered) {
+        int bg = selected ? 0xDD184460 : (hovered ? 0xBB152C44 : 0x88101E30);
+        int rim = selected ? 0xFF5CE4FF : (hovered ? 0xAA48A8D0 : 0x662C4E6C);
+        ctx.fill(x, y, x + w, y + h, bg);
+        ctx.renderOutline(x, y, w, h, rim);
+        if (selected) {
+            // Glowing vertical accent bar on left edge
+            ctx.fill(x - 3, y + 3, x - 1, y + h - 3, 0xFF64ECFF);
+        }
+
+        int icx = x + w / 2;
+        int icy = y + Math.max(9, (h - 10) / 2);
+        int icCol = selected ? 0xFF88F2FF : (hovered ? 0xFFC0E8FF : 0xFF82A6C0);
+        if (kind == 0) {
+            // Compass diamond + ring
+            ctx.renderOutline(icx - 5, icy - 5, 11, 11, icCol);
+            ctx.fill(icx, icy - 3, icx + 1, icy + 4, icCol);
+            ctx.fill(icx - 2, icy - 1, icx + 3, icy + 2, icCol);
+        } else if (kind == 1) {
+            // 4-point star
+            ctx.fill(icx, icy - 5, icx + 1, icy + 6, icCol);
+            ctx.fill(icx - 5, icy, icx + 6, icy + 1, icCol);
+            ctx.fill(icx - 2, icy - 2, icx + 3, icy + 3, icCol);
+        } else {
+            // 2x2 database grid
+            ctx.fill(icx - 4, icy - 4, icx - 1, icy - 1, icCol);
+            ctx.fill(icx + 1, icy - 4, icx + 4, icy - 1, icCol);
+            ctx.fill(icx - 4, icy + 1, icx - 1, icy + 4, icCol);
+            ctx.fill(icx + 1, icy + 1, icx + 4, icy + 4, icCol);
+        }
+
+        int tw = font.width(label);
+        int tx = x + (w - tw) / 2;
+        int ty = y + h - 10;
+        ctx.drawString(font, label, tx, ty, selected ? 0xFFF0FBFF : (hovered ? 0xFFD4ECFA : 0xFF8FAFC8), false);
+    }
+
+    /** Clean vector X close button on the bottom of the left Holo-Pad rail. */
+    public static void drawHoloCloseButton(GuiGraphics ctx, int x, int y, int w, int h, boolean hovered) {
+        ctx.fill(x, y, x + w, y + h, hovered ? 0xCC482028 : 0x99121F30);
+        ctx.renderOutline(x, y, w, h, hovered ? 0xFFFF8899 : 0x88386280);
+        int cx = x + w / 2;
+        int cy = y + h / 2;
+        int c = hovered ? 0xFFFFD8DE : 0xFFAECFE4;
+        for (int i = -3; i <= 3; i++) {
+            ctx.fill(cx + i, cy + i, cx + i + 1, cy + i + 1, c);
+            ctx.fill(cx + i, cy - i, cx + i + 1, cy - i + 1, c);
+        }
+    }
+
+    /** Sleek Holo-Pad button used inside modals and sub-controls. */
+    public static void drawHoloButton(GuiGraphics ctx, int x, int y, int w, int h, boolean active, boolean hovered) {
+        int bg = active ? (hovered ? 0xEE226488 : 0xDD1A4E6E) : (hovered ? 0xCC1B3A54 : 0xAA102234);
+        int rim = active ? 0xFF66EAFF : (hovered ? 0xCC58C2EA : 0x88346282);
+        ctx.fill(x, y, x + w, y + h, bg);
+        ctx.renderOutline(x, y, w, h, rim);
+    }
+
+    /** Compact square fixed-position collectible slot (glowing when unlocked, dark silhouette when locked). */
+    public static void drawHoloSlot(GuiGraphics ctx, int x, int y, int size, boolean unlocked, boolean hovered,
+                                    int accentRgb, boolean isNew) {
+        int bg;
+        int rim;
+        if (unlocked) {
+            bg = hovered ? 0xEB1A4664 : 0xD2102438;
+            rim = hovered ? 0xFF88F4FF : (0xB8000000 | (accentRgb & 0xFFFFFF));
+        } else {
+            bg = hovered ? 0xC8142030 : 0xA80C121C;
+            rim = hovered ? 0x994C6A88 : 0x77243446;
+        }
+        fillChamferRect(ctx, x, y, size, size, 3, bg);
+        outlineChamferRect(ctx, x, y, size, size, 3, rim);
+        if (unlocked && isNew) {
+            // Subtle golden NEW indicator dot at top-right
+            ctx.fill(x + size - 6, y + 3, x + size - 3, y + 6, 0xFFF8CA48);
+        }
+    }
+
+    /** Vector glowing book glyph centered at (cx, cy) inside a compact Holo-Pad slot. */
+    public static void drawHoloBookGlyph(GuiGraphics ctx, int cx, int cy, int accentRgb, boolean unlocked) {
+        if (unlocked) {
+            int body = 0xE82A7AA5;
+            int rim = 0xFFAEEFFF;
+            int spine = 0xFF000000 | (accentRgb & 0xFFFFFF);
+            ctx.fill(cx - 6, cy - 7, cx + 6, cy + 7, body);
+            ctx.renderOutline(cx - 6, cy - 7, 12, 14, rim);
+            ctx.fill(cx - 4, cy - 6, cx - 2, cy + 6, spine);
+            ctx.fill(cx, cy - 3, cx + 4, cy - 2, 0xDDEEF9FF);
+            ctx.fill(cx, cy, cx + 3, cy + 1, 0xBBE4F6FF);
+            ctx.fill(cx, cy + 3, cx + 4, cy + 4, 0x99D8F0FF);
+        } else {
+            ctx.fill(cx - 5, cy - 6, cx + 5, cy + 6, 0xAA16202E);
+            ctx.renderOutline(cx - 5, cy - 6, 10, 12, 0x88364A60);
+        }
+    }
+
+    /** Vector glowing holotext terminal glyph centered at (cx, cy) inside a compact Holo-Pad slot. */
+    public static void drawHoloTerminalGlyph(GuiGraphics ctx, int cx, int cy, int accentRgb, boolean unlocked) {
+        if (unlocked) {
+            int col = 0xFF000000 | (accentRgb & 0xFFFFFF);
+            ctx.fill(cx - 7, cy - 5, cx + 7, cy + 5, 0xCC123842);
+            ctx.renderOutline(cx - 7, cy - 5, 14, 10, col);
+            ctx.fill(cx - 4, cy - 2, cx + 4, cy - 1, 0xFFE6FFF8);
+            ctx.fill(cx - 4, cy + 1, cx + 2, cy + 2, 0xBB98F5E0);
+            ctx.fill(cx - 3, cy + 6, cx + 3, cy + 7, col);
+        } else {
+            ctx.fill(cx - 6, cy - 4, cx + 6, cy + 4, 0xAA16202E);
+            ctx.renderOutline(cx - 6, cy - 4, 12, 8, 0x88364A60);
+        }
+    }
+
+    /** Section divider line for pre-classified book/holotext groups: [bar] Title count ───────── */
+    public static void drawHoloSectionDivider(GuiGraphics ctx, Font font, int x, int y, int w,
+                                              String title, int unlocked, int total, int accentRgb) {
+        int col = 0xFF000000 | (accentRgb & 0xFFFFFF);
+        ctx.fill(x, y + 1, x + 2, y + 10, col);
+        ctx.drawString(font, title, x + 6, y + 2, 0xFFE4F6FF, false);
+        int tw = font.width(title);
+        String cnt = unlocked + "/" + total;
+        ctx.drawString(font, cnt, x + 12 + tw, y + 2, col, false);
+        int cw = font.width(cnt);
+        int lineX = x + 18 + tw + cw;
+        if (lineX < x + w - 4) {
+            ctx.fill(lineX, y + 6, x + w, y + 7, 0x66000000 | (accentRgb & 0xFFFFFF));
+        }
+    }
+
+    /** Floating Holo-Pad tooltip card drawn cleanly near the cursor without clipping off-screen. */
+    public static void drawHoloTooltip(GuiGraphics ctx, Font font, int mouseX, int mouseY, int screenW, int screenH,
+                                       String header, String title, List<String> lines, String footer,
+                                       int accentRgb, boolean isNew) {
+        int maxW = Math.max(font.width(header) + (isNew ? 34 : 0), font.width(title));
+        if (lines != null) {
+            for (String s : lines) maxW = Math.max(maxW, font.width(s));
+        }
+        if (footer != null && !footer.isBlank()) maxW = Math.max(maxW, font.width(footer));
+        int boxW = Math.max(124, Math.min(220, maxW + 18));
+        int lineCnt = lines == null ? 0 : lines.size();
+        int boxH = 30 + lineCnt * 11 + (footer != null && !footer.isBlank() ? 16 : 4);
+
+        int tx = mouseX + 12;
+        int ty = mouseY - 6;
+        if (tx + boxW > screenW - 6) tx = mouseX - boxW - 10;
+        if (ty + boxH > screenH - 6) ty = screenH - boxH - 6;
+        if (tx < 6) tx = 6;
+        if (ty < 6) ty = 6;
+
+        ctx.pose().pushPose();
+        ctx.pose().translate(0, 0, 420);
+        fillChamferRect(ctx, tx, ty, boxW, boxH, 4, 0xF5081220);
+        outlineChamferRect(ctx, tx, ty, boxW, boxH, 4, 0xEE000000 | (accentRgb & 0xFFFFFF));
+
+        int curY = ty + 6;
+        ctx.drawString(font, header, tx + 8, curY, 0xFF000000 | (accentRgb & 0xFFFFFF), false);
+        if (isNew) {
+            int nw = font.width("NEW") + 6;
+            ctx.fill(tx + boxW - nw - 6, curY - 1, tx + boxW - 6, curY + 9, 0xFFF0C03E);
+            ctx.drawString(font, "NEW", tx + boxW - nw - 3, curY, 0xFF14120A, false);
+        }
+        curY += 11;
+        ctx.drawString(font, title, tx + 8, curY, 0xFFF6FCFF, false);
+        curY += 12;
+        if (lines != null) {
+            for (String s : lines) {
+                ctx.drawString(font, s, tx + 8, curY, 0xFFA8C8DC, false);
+                curY += 11;
+            }
+        }
+        if (footer != null && !footer.isBlank()) {
+            ctx.fill(tx + 8, curY + 1, tx + boxW - 8, curY + 2, 0x553B8EB2);
+            ctx.drawString(font, footer, tx + 8, curY + 5, 0xFF7AF2CE, false);
+        }
+        ctx.pose().popPose();
+    }
+
+    private static void fillChamferRect(GuiGraphics ctx, int x, int y, int w, int h, int cut, int color) {
+        int c = Math.max(0, Math.min(cut, Math.min(w, h) / 3));
+        if (c == 0) {
+            ctx.fill(x, y, x + w, y + h, color);
+            return;
+        }
+        ctx.fill(x + c, y, x + w - c, y + h, color);
+        ctx.fill(x, y + c, x + c, y + h - c, color);
+        ctx.fill(x + w - c, y + c, x + w, y + h - c, color);
+        for (int i = 1; i < c; i++) {
+            ctx.fill(x + c - i, y + i, x + c - i + 1, y + h - i, color);
+            ctx.fill(x + w - c + i - 1, y + i, x + w - c + i, y + h - i, color);
+        }
+    }
+
+    private static void outlineChamferRect(GuiGraphics ctx, int x, int y, int w, int h, int cut, int color) {
+        int c = Math.max(0, Math.min(cut, Math.min(w, h) / 3));
+        if (c == 0) {
+            ctx.renderOutline(x, y, w, h, color);
+            return;
+        }
+        ctx.fill(x + c, y, x + w - c, y + 1, color);
+        ctx.fill(x + c, y + h - 1, x + w - c, y + h, color);
+        ctx.fill(x, y + c, x + 1, y + h - c, color);
+        ctx.fill(x + w - 1, y + c, x + w, y + h - c, color);
+        for (int i = 0; i < c; i++) {
+            ctx.fill(x + c - i, y + i, x + c - i + 1, y + i + 1, color);
+            ctx.fill(x + w - c + i - 1, y + i, x + w - c + i, y + i + 1, color);
+            ctx.fill(x + c - i, y + h - 1 - i, x + c - i + 1, y + h - i, color);
+            ctx.fill(x + w - c + i - 1, y + h - 1 - i, x + w - c + i, y + h - i, color);
         }
     }
 }

@@ -89,6 +89,7 @@ public final class ClientCodexCache {
         if (payload.regions == null) payload.regions = new ArrayList<>();
         if (payload.collectibleCategories == null) payload.collectibleCategories = new ArrayList<>();
         if (payload.collectibles == null) payload.collectibles = new ArrayList<>();
+        if (payload.loreSlots == null) payload.loreSlots = new ArrayList<>();
         if (payload.rootAdvancementId == null) payload.rootAdvancementId = "";
         if (payload.advancements == null) payload.advancements = new ArrayList<>();
         if (payload.deities == null) payload.deities = new ArrayList<>();
@@ -137,6 +138,7 @@ public final class ClientCodexCache {
     public static List<CatalogLoader.RegionDef> getRegions() { return catalog.regions; }
     public static List<CatalogLoader.CollectibleCategory> getCollectibleCategories() { return catalog.collectibleCategories; }
     public static List<CatalogLoader.CollectibleDef> getCollectibles() { return catalog.collectibles; }
+    public static List<CatalogLoader.LoreSlotDef> getLoreSlots() { return catalog.loreSlots; }
     public static String getRootAdvancementId() { return catalog.rootAdvancementId; }
     public static List<CatalogLoader.AdvancementNode> getAdvancements() { return catalog.advancements; }
     public static List<CatalogLoader.DeityDef> getDeities() { return catalog.deities; }

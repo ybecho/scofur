@@ -71,18 +71,24 @@ public final class MapPackLoader {
         String normExt = ext == null ? "" : ext.toLowerCase(Locale.ROOT);
         List<PackEntry> out = new ArrayList<>();
 
-        // 1. Global zip packs
+        // 1. Global zip packs & extracted pack subfolders under packs/
         for (Path zip : findZipsInRoot(globalRoot())) {
             collectFromZip(zip, normSub, normExt, out);
         }
-        // 2. Global loose folder
+        for (Path packDir : findPackSubdirsInRoot(globalRoot())) {
+            collectFromLooseDir(resolvePackSubdir(packDir, normSub), normExt, out);
+        }
+        // 2. Global loose folder (config/wayfarer_atlas/<subDir>)
         collectFromLooseDir(globalRoot().resolve(normSub), normExt, out);
 
         if (worldSaveDir != null) {
             Path worldRoot = worldSaveDir.resolve("wayfarer_atlas");
-            // 3. World-save zip packs
+            // 3. World-save zip packs & extracted pack subfolders
             for (Path zip : findZipsInRoot(worldRoot)) {
                 collectFromZip(zip, normSub, normExt, out);
+            }
+            for (Path packDir : findPackSubdirsInRoot(worldRoot)) {
+                collectFromLooseDir(resolvePackSubdir(packDir, normSub), normExt, out);
             }
             // 4. World-save loose folder
             collectFromLooseDir(worldRoot.resolve(normSub), normExt, out);
@@ -99,9 +105,13 @@ public final class MapPackLoader {
         String target = normalizeRelativePath(relativePath);
         PackEntry best = null;
 
-        // 1. Global zip packs
+        // 1. Global zip packs & extracted pack subfolders
         for (Path zip : findZipsInRoot(globalRoot())) {
             PackEntry hit = findInZip(zip, target);
+            if (hit != null) best = hit;
+        }
+        for (Path packDir : findPackSubdirsInRoot(globalRoot())) {
+            PackEntry hit = readLooseFile(resolvePackFile(packDir, target));
             if (hit != null) best = hit;
         }
         // 2. Global loose file
@@ -110,9 +120,13 @@ public final class MapPackLoader {
 
         if (worldSaveDir != null) {
             Path worldRoot = worldSaveDir.resolve("wayfarer_atlas");
-            // 3. World-save zip packs
+            // 3. World-save zip packs & extracted pack subfolders
             for (Path zip : findZipsInRoot(worldRoot)) {
                 PackEntry hit = findInZip(zip, target);
+                if (hit != null) best = hit;
+            }
+            for (Path packDir : findPackSubdirsInRoot(worldRoot)) {
+                PackEntry hit = readLooseFile(resolvePackFile(packDir, target));
                 if (hit != null) best = hit;
             }
             // 4. World-save loose file
@@ -122,18 +136,54 @@ public final class MapPackLoader {
         return best;
     }
 
-    /** Returns the filenames of all discovered {@code .zip} map packs (for logging / diagnostics). */
+    /** Returns the filenames of all discovered map packs (.zip or extracted folders in packs/). */
     public static List<String> discoverZipPackNames(Path worldSaveDir) {
         List<String> names = new ArrayList<>();
         for (Path p : findZipsInRoot(globalRoot())) {
             names.add(p.getFileName().toString());
         }
+        for (Path d : findPackSubdirsInRoot(globalRoot())) {
+            names.add(d.getFileName().toString() + "/");
+        }
         if (worldSaveDir != null) {
-            for (Path p : findZipsInRoot(worldSaveDir.resolve("wayfarer_atlas"))) {
+            Path wr = worldSaveDir.resolve("wayfarer_atlas");
+            for (Path p : findZipsInRoot(wr)) {
                 names.add("world:" + p.getFileName().toString());
+            }
+            for (Path d : findPackSubdirsInRoot(wr)) {
+                names.add("world:" + d.getFileName().toString() + "/");
             }
         }
         return names;
+    }
+
+    private static List<Path> findPackSubdirsInRoot(Path root) {
+        List<Path> dirs = new ArrayList<>();
+        if (root == null) return dirs;
+        Path packsDir = root.resolve("packs");
+        if (!Files.isDirectory(packsDir)) return dirs;
+        try (Stream<Path> s = Files.list(packsDir)) {
+            s.filter(Files::isDirectory)
+                .sorted(Comparator.comparing(p -> p.getFileName().toString().toLowerCase(Locale.ROOT)))
+                .forEach(dirs::add);
+        } catch (IOException e) {
+            LOGGER.warn("[Wayfarer Atlas] Failed to scan pack subdirectories in {}", packsDir, e);
+        }
+        return dirs;
+    }
+
+    private static Path resolvePackSubdir(Path packDir, String normSub) {
+        Path direct = packDir.resolve(normSub);
+        if (Files.isDirectory(direct)) return direct;
+        Path nested = packDir.resolve("wayfarer_atlas").resolve(normSub);
+        return Files.isDirectory(nested) ? nested : direct;
+    }
+
+    private static Path resolvePackFile(Path packDir, String targetRel) {
+        Path direct = packDir.resolve(targetRel);
+        if (Files.isRegularFile(direct)) return direct;
+        Path nested = packDir.resolve("wayfarer_atlas").resolve(targetRel);
+        return Files.isRegularFile(nested) ? nested : direct;
     }
 
     private static List<Path> findZipsInRoot(Path root) {
@@ -259,9 +309,30 @@ public final class MapPackLoader {
     private static String stripOptionalRootPrefix(String entryName) {
         String s = entryName.replace('\\', '/');
         while (s.startsWith("/")) s = s.substring(1);
-        if (s.startsWith("wayfarer_atlas/")) {
-            s = s.substring("wayfarer_atlas/".length());
+        if (isKnownPackRootPath(s)) {
+            return s;
+        }
+        // Strip any single top-level wrapper folder (e.g. "wayfarer_atlas/" or "my-map-pack/")
+        int slash = s.indexOf('/');
+        if (slash > 0) {
+            String stripped = s.substring(slash + 1);
+            if (isKnownPackRootPath(stripped)) {
+                return stripped;
+            }
+            if (stripped.startsWith("wayfarer_atlas/")) {
+                return stripped.substring("wayfarer_atlas/".length());
+            }
         }
         return s;
+    }
+
+    private static boolean isKnownPackRootPath(String s) {
+        return s.startsWith("regions/")
+            || s.startsWith("codex/")
+            || s.startsWith("interceptors/")
+            || s.startsWith("pins/")
+            || s.startsWith("icons/")
+            || s.equalsIgnoreCase("cinematic.json")
+            || s.equalsIgnoreCase("pack.json");
     }
 }

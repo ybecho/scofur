@@ -67,11 +67,57 @@ public abstract class MapViewportMixin {
         if (view == null || view.layer() != TileKey.SURFACE || this.maskPixels == null) {
             return;
         }
-        if (AtlasTilePolicy.isFogDisabled() || !MapRevealOverlayRenderer.hasActiveReveal()) {
+        if (AtlasTilePolicy.isFogDisabled()) {
             return;
         }
         int maskSize = (int) Math.round(Math.sqrt(this.maskPixels.length));
         if (maskSize <= 0 || texel <= 0.0) {
+            return;
+        }
+
+        // 1. Top-Down overview coverage union: when zoomed into LOD 0/1/2, a sparse fine tile
+        //    around the player's walked path has coverage=0 outside the walked chunks, which
+        //    otherwise makes Diorama paint a white cloud square over the unlocked LOD 3 region.
+        //    Unioning with the pinned overview base (LOD 3) keeps terrain and fog 100% in sync!
+        int curLod = MapViewport.lodFor(level, view);
+        int baseLod = AtlasTilePolicy.overviewBaseLod();
+        if (curLod < baseLod && AtlasTilePolicy.forcedLod() < 0) {
+            double baseUnits = (double) Projection.TILE_UNITS * (1 << baseLod);
+            double baseCell = baseUnits / Projection.COVERAGE_CELLS;
+            int lastTu = Integer.MIN_VALUE;
+            int lastTv = Integer.MIN_VALUE;
+            MapTile baseTile = null;
+            for (int j = 0; j < maskSize; j++) {
+                double v = originV + (j + 0.5) * texel;
+                int btv = (int) Math.floor(v / baseUnits);
+                int cellY = Math.max(0, Math.min(Projection.COVERAGE_CELLS - 1, (int) ((v - btv * baseUnits) / baseCell)));
+                int rowOff = j * maskSize;
+                for (int i = 0; i < maskSize; i++) {
+                    int idx = rowOff + i;
+                    int cur = this.maskPixels[idx] & 0xFF;
+                    if (cur >= 255) {
+                        continue;
+                    }
+                    double u = originU + (i + 0.5) * texel;
+                    int btu = (int) Math.floor(u / baseUnits);
+                    if (btu != lastTu || btv != lastTv) {
+                        baseTile = level.peek(new TileKey(TileKey.SURFACE, btu, btv, baseLod));
+                        lastTu = btu;
+                        lastTv = btv;
+                    }
+                    if (baseTile != null && baseTile.hasCoverage()) {
+                        int cellX = Math.max(0, Math.min(Projection.COVERAGE_CELLS - 1, (int) ((u - btu * baseUnits) / baseCell)));
+                        int baseCov = Math.round(baseTile.coverage(cellX, cellY) * 255.0F);
+                        if (baseCov > cur) {
+                            this.maskPixels[idx] = 0xFF000000 | Math.min(255, baseCov);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Active regional tower cloud-retreat animation modulation
+        if (!MapRevealOverlayRenderer.hasActiveReveal()) {
             return;
         }
         Minecraft mc = Minecraft.getInstance();

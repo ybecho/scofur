@@ -509,6 +509,16 @@ public class WayfarerConfigScreen extends Screen {
     private void buildRegionRows() {
         WayfarerClientConfig cfg = WayfarerClientConfig.get();
 
+        this.rows.add(new InfoBannerRow(() -> {
+            Path wd = resolveCurrentWorldDir();
+            List<String> packs = dev.wayfareratlas.util.MapPackLoader.discoverZipPackNames(wd);
+            int regCount = currentDimensionRegions().size();
+            if (packs.isEmpty()) {
+                return "已加载区域: " + regCount + " | 未检测到 zip 地图包 (放 config/wayfarer_atlas/packs/)";
+            }
+            return "地图包(" + packs.size() + "): " + String.join(", ", packs) + " · 区域 " + regCount + " 个";
+        }));
+
         this.rows.add(new HeaderRow("区域系统与边界"));
         this.rows.add(new ToggleRow(
             "区域解锁系统",
@@ -551,16 +561,20 @@ public class WayfarerConfigScreen extends Screen {
         ));
         this.rows.add(new ActionRow(
             "重载全部配置包",
-            "热重载区域 JSON、自定义图例 Pin、外部图标与演出主题，无需重启游戏。",
+            "热重载全部地图包（区域、行记目录、拦截器、图例标点、图标与演出主题）并立即刷新地图缓存。",
             "立即重载",
             0x3A6E9E,
             () -> {
                 Path worldDir = resolveCurrentWorldDir();
                 RegionRegistry.reload(worldDir);
+                dev.wayfareratlas.codex.CatalogLoader.loadAll(worldDir);
                 JsonPinRegistry.reload(worldDir);
                 ExternalIconLoader.reload(worldDir);
                 CinematicThemeConfig.reload(worldDir);
-                this.statusBanner = "已热重载区域、图例与主题配置";
+                MapBackendRegistry.active().applyCacheSettingsNow();
+                int count = currentDimensionRegions().size();
+                this.statusBanner = "热重载完成！当前维度已加载 " + count + " 个区域";
+                this.rebuildRows();
             }
         ));
     }

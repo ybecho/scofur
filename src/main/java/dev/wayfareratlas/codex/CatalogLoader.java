@@ -172,10 +172,22 @@ public final class CatalogLoader {
         public int minCount;
     }
 
+    /** Sanitized fixed-slot metadata for BOOK / HOLOTEXT entries (no page body text to avoid spoilers). */
+    public static class LoreSlotDef {
+        public String id;
+        public String type; // BOOK | HOLOTEXT
+        public String storyline;
+        public String regionId;
+        public String locationName;
+        public String carrier;
+        public int pageCount;
+    }
+
     public static class ClientCatalogPayload {
         public List<RegionDef> regions = new ArrayList<>();
         public List<CollectibleCategory> collectibleCategories = new ArrayList<>();
         public List<CollectibleDef> collectibles = new ArrayList<>();
+        public List<LoreSlotDef> loreSlots = new ArrayList<>();
         public String rootAdvancementId = "";
         public List<AdvancementNode> advancements = new ArrayList<>();
         public List<DeityDef> deities = new ArrayList<>();
@@ -445,6 +457,19 @@ public final class CatalogLoader {
         payload.waypoints = new ArrayList<>(waypoints);
         for (CollectibleDef def : collectibles) {
             payload.collectibles.add(def.copySanitized(true));
+        }
+        for (LoreIndexEntry e : loreIndex) {
+            if (e == null || e.id == null || e.id.isBlank()) continue;
+            if (!"BOOK".equals(e.type) && !"HOLOTEXT".equals(e.type)) continue;
+            LoreSlotDef slot = new LoreSlotDef();
+            slot.id = e.id;
+            slot.type = e.type;
+            slot.storyline = e.storyline == null ? "" : e.storyline;
+            slot.regionId = e.regionId == null ? "" : e.regionId;
+            slot.locationName = e.locationName == null ? "" : e.locationName;
+            slot.carrier = e.carrier == null ? "" : e.carrier;
+            slot.pageCount = e.pages != null ? e.pages.size() : 0;
+            payload.loreSlots.add(slot);
         }
         return gzipUtf8(GSON.toJson(payload));
     }

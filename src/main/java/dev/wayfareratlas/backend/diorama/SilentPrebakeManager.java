@@ -260,10 +260,20 @@ public final class SilentPrebakeManager {
         return key != null && (this.bakedKeys.contains(key) || this.batchBakedKeys.contains(key));
     }
 
-    /** Returns live progress snapshot of the one-click all-regions LOD prebaker. */
+    /** Returns live progress snapshot of the one-click batch baker (or active silent background baker when idle). */
     public dev.wayfareratlas.api.MapBackend.PrebakeStatus batchPrebakeStatus() {
         int done = this.batchCompleted.get();
         int total = this.batchTotal;
+        if (!this.batchRunning && total <= 0 && this.totalPlanned > 0) {
+            int bgDone = Math.min(this.totalPlanned, this.bakedCount());
+            String bgMsg = bgDone >= this.totalPlanned
+                ? "后台静默预烘焙已全部就绪 (LOD " + AtlasTilePolicy.overviewBaseLod() + ")"
+                : "后台静默预烘焙进行中 (LOD " + AtlasTilePolicy.overviewBaseLod() + ")…";
+            return new dev.wayfareratlas.api.MapBackend.PrebakeStatus(
+                true, false, false, AtlasTilePolicy.overviewBaseLod(),
+                bgDone, this.totalPlanned, 0, 0.0, -1L, 1, bgMsg
+            );
+        }
         int fresh = this.batchFreshlyBaked.get();
         double rate = 0.0;
         long eta = -1L;
