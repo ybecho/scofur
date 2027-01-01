@@ -89,6 +89,19 @@ public enum MapThemeStyle {
         return VANILLA;
     }
 
+    public String id() {
+        return this.id;
+    }
+
+    public String displayName() {
+        return this.displayName;
+    }
+
+    public MapThemeStyle prev() {
+        MapThemeStyle[] vals = values();
+        return vals[(this.ordinal() - 1 + vals.length) % vals.length];
+    }
+
     public MapThemeStyle next() {
         MapThemeStyle[] vals = values();
         return vals[(this.ordinal() + 1) % vals.length];
