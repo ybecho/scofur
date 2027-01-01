@@ -1,5 +1,6 @@
 package dev.wayfareratlas.codex.client;
 
+import dev.wayfareratlas.WayfarerAtlasClientMod;
 import dev.wayfareratlas.api.MapBackendRegistry;
 import dev.wayfareratlas.codex.CatalogLoader;
 import dev.wayfareratlas.codex.ClientCodexCache;
