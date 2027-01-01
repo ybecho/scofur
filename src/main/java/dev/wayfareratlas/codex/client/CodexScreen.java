@@ -1197,7 +1197,7 @@ public class CodexScreen extends Screen {
         }
         String spoiler = WayfarerClientConfig.get().uncompletedSpoilerMode;
         boolean showOfferings = !"NONE".equals(spoiler);
-        int rowH = showOfferings ? 68 : 40;
+        int rowH = showOfferings ? 74 : 48;
         subModalScrollMax = Math.max(0.0, deities.size() * (rowH + 6) + 12 - bh);
         subModalScrollTarget = Math.max(0.0, Math.min(subModalScrollMax, subModalScrollTarget));
 
@@ -1206,24 +1206,36 @@ public class CodexScreen extends Screen {
         for (CatalogLoader.DeityDef d : deities) {
             if (cy + rowH >= by && cy <= by + bh) {
                 int lv = summary.deityDevotion.getOrDefault(d.id, 0);
-                boolean revealed = showOfferings || lv > 0;
-                UiStyle.drawHoloPanel(ctx, bx + 6, cy, bw - 12, rowH, 0xCC102236, 0x88000000 | (d.accentColor & 0xFFFFFF));
-                ctx.fill(bx + 7, cy + 4, bx + 9, cy + rowH - 4, 0xFF000000 | (d.accentColor & 0xFFFFFF));
+                int maxLv = Math.max(1, d.maxLevel);
+                int acc = d.accentColor & 0xFFFFFF;
+                UiStyle.drawHoloPanel(ctx, bx + 6, cy, bw - 12, rowH, 0x990D1D30, 0xAA000000 | acc);
+                ctx.fill(bx + 8, cy + 5, bx + 10, cy + rowH - 5, 0xFF000000 | acc);
                 String title = (d.name != null ? d.name : d.id) + (d.title != null && !d.title.isBlank() ? "  ·  " + d.title : "");
-                ctx.drawString(this.font, trimToWidth(title, bw - 92), bx + 14, cy + 5, 0xFFF2FCFF, false);
-                String lvStr = "虔诚 Lv." + lv + "/" + d.maxLevel;
-                ctx.drawString(this.font, lvStr, bx + bw - this.font.width(lvStr) - 14, cy + 5, 0xFFF5CD5F, false);
+                UiStyle.drawScaledString(ctx, this.font, trimToWidth(title, bw - 110), bx + 15, cy + 5, 1.02f, 0xFFF4FCFF);
+
+                // Visual devotion progress bar + level text
+                String lvStr = "虔诚 Lv." + lv + "/" + maxLv;
+                int lvW = Math.round(this.font.width(lvStr) * 0.85f);
+                UiStyle.drawScaledString(ctx, this.font, lvStr, bx + bw - lvW - 14, cy + 6, 0.85f, lv > 0 ? 0xFFF7D46E : 0xFF8AA6BE);
+
+                int barX = bx + 15, barY = cy + 18, barW = bw - 30, barH = 4;
+                UiStyle.fillRoundedRect(ctx, barX, barY, barW, barH, 2, 0xAA162638);
+                int fillW = Math.round(barW * Math.min(1.0f, lv / (float) maxLv));
+                if (fillW > 0) {
+                    UiStyle.fillRoundedRect(ctx, barX, barY, fillW, barH, 2, 0xFF000000 | acc);
+                }
+
                 String loc = (d.shrineLocation != null && !d.shrineLocation.isBlank()) ? d.shrineLocation : "未知神殿";
-                ctx.drawString(this.font, trimToWidth("神殿：" + loc, bw - 28), bx + 14, cy + 18, 0xFF9AC2DC, false);
-                if (revealed && showOfferings) {
+                UiStyle.drawScaledString(ctx, this.font, trimToWidth("神殿：" + loc, bw - 30), bx + 15, cy + 25, 0.84f, 0xFF9EC6E0);
+                if (showOfferings) {
                     String liked = (d.likedOfferings != null && !d.likedOfferings.isBlank()) ? d.likedOfferings : "—";
                     String loved = (d.lovedOfferings != null && !d.lovedOfferings.isBlank()) ? d.lovedOfferings : "—";
                     String adored = (d.adoredOfferings != null && !d.adoredOfferings.isBlank()) ? d.adoredOfferings : "—";
-                    ctx.drawString(this.font, trimToWidth("喜欢：" + liked, bw - 28), bx + 14, cy + 30, 0xFF9ED4B8, false);
-                    ctx.drawString(this.font, trimToWidth("喜爱：" + loved, bw - 28), bx + 14, cy + 42, 0xFF7CE8C8, false);
-                    ctx.drawString(this.font, trimToWidth("挚爱：" + adored, bw - 28), bx + 14, cy + 54, 0xFFF7D46E, false);
-                } else if (!showOfferings) {
-                    ctx.drawString(this.font, "防剧透已开启（设置中切至提示/引导模式可查看供品清单）", bx + 14, cy + 28, 0xFF6B859E, false);
+                    UiStyle.drawScaledString(ctx, this.font, trimToWidth("喜欢：" + liked, bw - 30), bx + 15, cy + 37, 0.82f, 0xFF9ED4B8);
+                    UiStyle.drawScaledString(ctx, this.font, trimToWidth("喜爱：" + loved, bw - 30), bx + 15, cy + 48, 0.82f, 0xFF7CE8C8);
+                    UiStyle.drawScaledString(ctx, this.font, trimToWidth("挚爱：" + adored, bw - 30), bx + 15, cy + 59, 0.82f, 0xFFF7D46E);
+                } else {
+                    UiStyle.drawScaledString(ctx, this.font, "防剧透已开启（设置中切至提示/引导模式可查看供品清单）", bx + 15, cy + 36, 0.80f, 0xFF6B859E);
                 }
             }
             cy += rowH + 6;

@@ -447,7 +447,7 @@ public final class ProgressionManager {
 
         for (CatalogLoader.DeityDef deity : deities) {
             int cur = data.deityDevotion.getOrDefault(deity.id, 0);
-            int detected = detectDeityLevel(sb, playerName, deity);
+            int detected = detectDeityLevel(player, sb, playerName, deity, data);
             int next = Math.max(cur, Math.min(deity.maxLevel, detected));
             if (next != cur) {
                 data.deityDevotion.put(deity.id, next);
@@ -457,13 +457,17 @@ public final class ProgressionManager {
         return changed;
     }
 
-    private static int detectDeityLevel(Scoreboard sb, String playerName, CatalogLoader.DeityDef deity) {
+    private static int detectDeityLevel(ServerPlayer player, Scoreboard sb, String playerName,
+                                        CatalogLoader.DeityDef deity, PlayerCodexData data) {
         int best = 0;
         String did = deity.id.toLowerCase(Locale.ROOT);
+        String dName = deity.name != null ? deity.name.toLowerCase(Locale.ROOT) : "";
+
+        // 1. Scoreboard objectives (devotion / faith / shrine / deity id)
         for (Objective obj : sb.getObjectives()) {
             String n = obj.getName().toLowerCase(Locale.ROOT);
             boolean matchesObj = n.contains(did) && (n.contains("devot") || n.contains("faith") || n.contains("shrine") || n.contains("xp") || n.contains("lvl") || n.contains("rank") || n.equals(did));
-            boolean isShared = n.contains("devot") || n.contains("faith");
+            boolean isShared = n.contains("devot") || n.contains("faith") || n.contains("shrine");
             if (!matchesObj && !isShared) continue;
             if (matchesObj) {
                 if (sb.hasPlayerScore(playerName, obj)) {
@@ -481,6 +485,41 @@ public final class ProgressionManager {
                         best = Math.max(best, normalizeDevotionScore(sps.getScore(), deity.maxLevel));
                     }
                 }
+            }
+        }
+
+        // 2. Collected Relics belonging to this deity (each relic tier +0/+1/+2/+3 maps to devotion level)
+        if (data != null && data.collectedCollectibles != null && !data.collectedCollectibles.isEmpty()) {
+            int relicCount = 0;
+            for (CatalogLoader.CollectibleDef c : CatalogLoader.getCollectibles()) {
+                if (c == null || !"relics".equals(c.categoryId)) continue;
+                if (!data.collectedCollectibles.contains(c.id)) continue;
+                String meta = ((c.matchDisplayNameContains != null ? c.matchDisplayNameContains : "")
+                    + " " + (c.hint != null ? c.hint : "")
+                    + " " + (c.description != null ? c.description : "")).toLowerCase(Locale.ROOT);
+                if (meta.contains("." + did + ".") || (!dName.isEmpty() && meta.contains(dName))) {
+                    relicCount++;
+                }
+            }
+            if (relicCount > 0) {
+                best = Math.max(best, Math.min(deity.maxLevel, relicCount));
+            }
+        }
+
+        // 3. Vanilla Advancements containing devotion + deity id
+        MinecraftServer srv = player.getServer();
+        if (srv != null && best < deity.maxLevel) {
+            int advHits = 0;
+            for (Advancement adv : srv.getAdvancements().getAllAdvancements()) {
+                String path = adv.getId().toString().toLowerCase(Locale.ROOT);
+                if (path.contains(did) && (path.contains("devot") || path.contains("shrine") || path.contains("faith"))) {
+                    if (player.getAdvancements().getOrStartProgress(adv).isDone()) {
+                        advHits++;
+                    }
+                }
+            }
+            if (advHits > 0) {
+                best = Math.max(best, Math.min(deity.maxLevel, advHits));
             }
         }
         return best;

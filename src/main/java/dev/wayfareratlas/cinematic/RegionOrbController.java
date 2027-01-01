@@ -31,18 +31,20 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 
 /**
- * Interactive world Light Orb system for tower-less (or button-decoupled) regions:
+ * Interactive world Light Orb system for region unlocks (100% QUADS-only GL4ES/mobile safe):
  * <ul>
- *   <li>Renders a luminous floating orb with counter-rotating starlight rings at each locked
- *       region's {@code orbPos} (falls back to {@code anchor} if not separately configured).</li>
- *   <li>Right-clicking the orb plays a 1.2s smooth absorption sequence (orb pulls into the player
- *       with trailing particles and crystalline audio), then triggers the region unlock &amp; 3D
- *       cinematic at {@code cinematicAnchor} (falls back to {@code anchor}).</li>
+ *   <li>Renders a luminous floating crystal orb + counter-rotating starlight rings + vertical
+ *       energy wisp + idle {@code END_ROD} sparkles at {@code orbPos + (0.5, 2.0, 0.5)} (clearly
+ *       above any stone plinth/button so it is never occluded inside blocks).</li>
+ *   <li>Right-clicking the orb plays a 1.2s smooth absorption animation (orb spirals into the
+ *       player's view with burst sparkles &amp; crystalline audio), then launches the full 3D unlock
+ *       beam + 360° orbit + map fog-reveal cinematic at {@code cinematicAnchor}.</li>
  * </ul>
  */
 public final class RegionOrbController {
-    private static final double INTERACT_RANGE = 5.5;
-    private static final double RENDER_RANGE_SQ = 96.0 * 96.0;
+    private static final double INTERACT_RANGE = 6.5;
+    private static final double RENDER_RANGE_SQ = 128.0 * 128.0;
+    private static final double ORB_HEIGHT_OFFSET = 2.0;
     private static final long ABSORB_DURATION_NS = 1_200_000_000L; // 1.2 seconds
 
     private static volatile RegionGridIndex.CompiledRegion targetedOrb;
@@ -50,7 +52,7 @@ public final class RegionOrbController {
     private static volatile String absorbingDim = "";
     private static volatile Vec3 absorbStartPos = Vec3.ZERO;
     private static volatile long absorbStartNs = 0L;
-    private static volatile int absorbTickCounter = 0;
+    private static volatile int tickCounter = 0;
 
     private RegionOrbController() {}
 
@@ -77,12 +79,11 @@ public final class RegionOrbController {
         BlockPos p = hit.effectiveOrbPos();
         absorbingRegion = hit;
         absorbingDim = mc.level.dimension().location().toString();
-        absorbStartPos = new Vec3(p.getX() + 0.5, p.getY() + 1.25, p.getZ() + 0.5);
+        absorbStartPos = new Vec3(p.getX() + 0.5, p.getY() + ORB_HEIGHT_OFFSET, p.getZ() + 0.5);
         absorbStartNs = System.nanoTime();
-        absorbTickCounter = 0;
 
-        mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.AMETHYST_BLOCK_CHIME, 1.15F, 0.95F));
-        mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.BEACON_ACTIVATE, 1.35F, 0.55F));
+        mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.AMETHYST_BLOCK_CHIME, 1.15F, 1.0F));
+        mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.BEACON_ACTIVATE, 1.35F, 0.65F));
         return true;
     }
 
@@ -91,20 +92,20 @@ public final class RegionOrbController {
             targetedOrb = null;
             return;
         }
+        tickCounter++;
+
         if (absorbingRegion != null) {
             targetedOrb = null;
             long elapsed = System.nanoTime() - absorbStartNs;
             float progress = Mth.clamp(elapsed / (float) ABSORB_DURATION_NS, 0.0F, 1.0F);
             Vec3 curPos = sampleAbsorbPosition(mc.player, progress);
 
-            // Spawn trailing convergence sparkles along the absorption arc
-            if (++absorbTickCounter % 2 == 0) {
-                for (int i = 0; i < 3; i++) {
-                    double ox = (mc.level.random.nextDouble() - 0.5) * 0.28;
-                    double oy = (mc.level.random.nextDouble() - 0.5) * 0.28;
-                    double oz = (mc.level.random.nextDouble() - 0.5) * 0.28;
-                    mc.level.addParticle(ParticleTypes.END_ROD, curPos.x + ox, curPos.y + oy, curPos.z + oz, 0.0, 0.02, 0.0);
-                }
+            // Rich convergence sparkle trail along the absorption arc
+            for (int i = 0; i < 4; i++) {
+                double ox = (mc.level.random.nextDouble() - 0.5) * 0.35;
+                double oy = (mc.level.random.nextDouble() - 0.5) * 0.35;
+                double oz = (mc.level.random.nextDouble() - 0.5) * 0.35;
+                mc.level.addParticle(ParticleTypes.END_ROD, curPos.x + ox, curPos.y + oy, curPos.z + oz, 0.0, 0.03, 0.0);
             }
 
             if (progress >= 1.0F) {
@@ -113,9 +114,12 @@ public final class RegionOrbController {
                 absorbingRegion = null;
                 absorbingDim = "";
 
-                mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.PLAYER_LEVELUP, 1.25F, 0.75F));
-                // Trigger authoritative unlock (server syncs teammates silently, plays cinematic only for triggerer!)
-                if (ClientNetworkState.isConnectedToModdedServer()
+                mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.PLAYER_LEVELUP, 1.25F, 0.85F));
+
+                // In multiplayer on a modded server, send C2S so server unlocks & syncs teammates silently.
+                // In singleplayer (or unmodded server), trigger unlock + cinematic directly on client!
+                if (mc.getSingleplayerServer() == null
+                    && ClientNetworkState.isConnectedToModdedServer()
                     && ClientPlayNetworking.canSend(WayfarerPackets.C2S_ABSORB_LIGHT_ORB)) {
                     FriendlyByteBuf buf = PacketByteBufs.create();
                     buf.writeUtf(dim, 128);
@@ -126,6 +130,32 @@ public final class RegionOrbController {
                 }
             }
             return;
+        }
+
+        // Ambient floating particles around nearby locked orbs so players spot them effortlessly
+        if ((tickCounter & 3) == 0 && WayfarerClientConfig.get().regionSystemEnabled) {
+            String dim = mc.level.dimension().location().toString();
+            RegionGridIndex index = RegionRegistry.indexFor(dim);
+            ExploredChunkStore explored = ExploredChunkStore.active();
+            Vec3 pPos = mc.player.position();
+            for (RegionGridIndex.CompiledRegion cr : index.regions()) {
+                if (!cr.definition().useLightOrb) continue;
+                if (explored != null && explored.isRegionUnlocked(cr.definition().id)) continue;
+                BlockPos bp = cr.effectiveOrbPos();
+                if (bp == null) continue;
+                double ox = bp.getX() + 0.5, oy = bp.getY() + ORB_HEIGHT_OFFSET, oz = bp.getZ() + 0.5;
+                if (pPos.distanceToSqr(ox, oy, oz) <= 48.0 * 48.0) {
+                    double a = mc.level.random.nextDouble() * Math.PI * 2.0;
+                    double r = 0.45 + mc.level.random.nextDouble() * 0.4;
+                    mc.level.addParticle(
+                        ParticleTypes.END_ROD,
+                        ox + Math.cos(a) * r,
+                        oy + (mc.level.random.nextDouble() - 0.5) * 0.7,
+                        oz + Math.sin(a) * r,
+                        0.0, 0.025, 0.0
+                    );
+                }
+            }
         }
 
         targetedOrb = findTargetedOrb(mc);
@@ -153,14 +183,13 @@ public final class RegionOrbController {
             BlockPos p = cr.effectiveOrbPos();
             if (p == null) continue;
 
-            Vec3 orb = new Vec3(p.getX() + 0.5, p.getY() + 1.25, p.getZ() + 0.5);
+            Vec3 orb = new Vec3(p.getX() + 0.5, p.getY() + ORB_HEIGHT_OFFSET, p.getZ() + 0.5);
             Vec3 toOrb = orb.subtract(eye);
             double dist = toOrb.length();
             if (dist > INTERACT_RANGE) continue;
 
             double dot = dist > 0.001 ? toOrb.normalize().dot(look) : 1.0;
-            // Hit if looking within ~16 degrees OR standing right next to the orb (< 2.2 blocks)
-            if (dot >= 0.96 || (dist <= 2.2 && dot >= 0.72)) {
+            if (dot >= 0.94 || (dist <= 2.6 && dot >= 0.65)) {
                 double score = dist * (1.2 - dot);
                 if (score < bestScore) {
                     bestScore = score;
@@ -172,10 +201,9 @@ public final class RegionOrbController {
     }
 
     private static Vec3 sampleAbsorbPosition(LocalPlayer player, float t) {
-        Vec3 target = player.getEyePosition(1.0F).add(0.0, -0.35, 0.0);
-        // Smooth ease-in-out cubic with a slight upward arc
+        Vec3 target = player.getEyePosition(1.0F).add(player.getViewVector(1.0F).scale(0.65)).add(0.0, -0.25, 0.0);
         float ease = t < 0.5F ? 4.0F * t * t * t : 1.0F - (float) Math.pow(-2.0F * t + 2.0F, 3.0) / 2.0F;
-        double arcY = Math.sin(t * Math.PI) * 0.85;
+        double arcY = Math.sin(t * Math.PI) * 1.1;
         return new Vec3(
             Mth.lerp(ease, absorbStartPos.x, target.x),
             Mth.lerp(ease, absorbStartPos.y, target.y) + arcY,
@@ -225,10 +253,10 @@ public final class RegionOrbController {
         RenderSystem.defaultBlendFunc();
         RenderSystem.disableCull();
         RenderSystem.depthMask(false);
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
         RenderSystem.setShader(GameRenderer::getPositionColorShader);
 
         try {
-            // 1. Render idle floating Light Orbs for locked regions with useLightOrb=true
             for (RegionGridIndex.CompiledRegion cr : index.regions()) {
                 if (!cr.definition().useLightOrb) continue;
                 if (cr == absorbingRegion) continue;
@@ -237,79 +265,112 @@ public final class RegionOrbController {
                 if (p == null) continue;
 
                 double ox = p.getX() + 0.5;
-                double oy = p.getY() + 1.25 + Math.sin(timeSec * 2.2 + cr.index()) * 0.16;
+                double oy = p.getY() + ORB_HEIGHT_OFFSET + Math.sin(timeSec * 2.2 + cr.index()) * 0.22;
                 double oz = p.getZ() + 0.5;
                 double dx = ox - cam.x, dy = oy - cam.y, dz = oz - cam.z;
                 if (dx * dx + dy * dy + dz * dz > RENDER_RANGE_SQ) continue;
 
                 boolean aimed = (cr == targetedOrb);
-                float scale = aimed ? 1.22F : 1.0F;
-                drawLightOrb(pose, dx, dy, dz, scale, cr.definition().themeColorRgb, timeSec, aimed ? 1.0F : 0.88F);
+                float scale = aimed ? 1.28F : 1.0F;
+                drawLightOrbQuads(pose, dx, dy, dz, scale, cr.definition().themeColorRgb, timeSec, aimed ? 1.0F : 0.92F, true);
             }
 
-            // 2. Render active absorbing orb flying into the player!
             if (absorbingRegion != null) {
                 float progress = Mth.clamp((System.nanoTime() - absorbStartNs) / (float) ABSORB_DURATION_NS, 0.0F, 1.0F);
                 Vec3 pos = sampleAbsorbPosition(mc.player, progress);
-                float shrink = Math.max(0.12F, 1.35F * (1.0F - progress * 0.85F));
-                float alpha = Math.max(0.15F, 1.0F - progress * 0.55F);
-                drawLightOrb(
+                float shrink = Math.max(0.18F, 1.45F * (1.0F - progress * 0.82F));
+                float alpha = Math.max(0.25F, 1.0F - progress * 0.45F);
+                drawLightOrbQuads(
                     pose,
                     pos.x - cam.x, pos.y - cam.y, pos.z - cam.z,
                     shrink,
                     absorbingRegion.definition().themeColorRgb,
-                    timeSec * 3.0,
-                    alpha
+                    timeSec * 3.2,
+                    alpha,
+                    false
                 );
             }
         } finally {
+            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
             RenderSystem.depthMask(true);
             RenderSystem.enableCull();
             RenderSystem.disableBlend();
         }
     }
 
-    private static void drawLightOrb(PoseStack pose, double rx, double ry, double rz, float scale,
-                                     int themeRgb, double timeSec, float alphaScale) {
+    /** 100% QUADS-based luminous crystal orb + rings + vertical beacon wisp (GL4ES/mobile safe). */
+    private static void drawLightOrbQuads(PoseStack pose, double rx, double ry, double rz, float scale,
+                                          int themeRgb, double timeSec, float alphaScale, boolean drawWisp) {
         float tr = ((themeRgb >> 16) & 0xFF) / 255.0F;
         float tg = ((themeRgb >> 8) & 0xFF) / 255.0F;
         float tb = (themeRgb & 0xFF) / 255.0F;
-        float pulse = 0.88F + 0.14F * (float) Math.sin(timeSec * 4.0);
+        float pulse = 0.90F + 0.14F * (float) Math.sin(timeSec * 3.8);
 
         pose.pushPose();
         pose.translate(rx, ry, rz);
         Matrix4f mat = pose.last().pose();
 
-        // Outer translucent aura octahedron
-        drawOctahedron(mat, 0.52F * scale * pulse, (float) (timeSec * 0.8), tr, tg, tb, 0.30F * alphaScale);
-        // Mid glowing crystal
-        drawOctahedron(mat, 0.30F * scale, (float) (-timeSec * 1.4),
-            Math.min(1.0F, tr * 0.65F + 0.35F), Math.min(1.0F, tg * 0.65F + 0.35F), Math.min(1.0F, tb * 0.65F + 0.35F),
-            0.72F * alphaScale);
-        // Bright white-gold core
-        drawOctahedron(mat, 0.15F * scale, (float) (timeSec * 2.2), 1.0F, 0.98F, 0.90F, 0.96F * alphaScale);
+        // 1. Subtle vertical guide wisp so the orb is unmistakable from afar
+        if (drawWisp) {
+            drawVerticalWisp(mat, 0.14F * scale, -1.6F, 2.2F, tr, tg, tb, 0.34F * alphaScale);
+        }
+        // 2. Outer translucent energy shell (rotated diamond cube)
+        drawCrystalBox(mat, 0.56F * scale * pulse, (float) (timeSec * 0.9), tr, tg, tb, 0.34F * alphaScale);
+        // 3. Mid glowing crystal prism
+        drawCrystalBox(mat, 0.36F * scale, (float) (-timeSec * 1.5),
+            Math.min(1.0F, tr * 0.55F + 0.45F), Math.min(1.0F, tg * 0.55F + 0.45F), Math.min(1.0F, tb * 0.55F + 0.45F),
+            0.78F * alphaScale);
+        // 4. Incandescent white-gold core
+        drawCrystalBox(mat, 0.20F * scale, (float) (timeSec * 2.4), 1.0F, 0.98F, 0.88F, 0.98F * alphaScale);
 
-        // Two counter-rotating starlight rings
-        drawTiltedRing(mat, 0.64F * scale, 0.035F * scale, 0.55F, (float) (timeSec * 1.6), tr, tg, tb, 0.78F * alphaScale);
-        drawTiltedRing(mat, 0.50F * scale, 0.028F * scale, -0.75F, (float) (-timeSec * 2.1), 1.0F, 0.92F, 0.65F, 0.72F * alphaScale);
+        // 5. Two counter-rotating luminous orbital rings
+        drawTiltedRing(mat, 0.92F * scale, 0.055F * scale, 0.52F, (float) (timeSec * 1.7), tr, tg, tb, 0.85F * alphaScale);
+        drawTiltedRing(mat, 0.72F * scale, 0.042F * scale, -0.78F, (float) (-timeSec * 2.2), 1.0F, 0.93F, 0.65F, 0.80F * alphaScale);
 
         pose.popPose();
     }
 
-    private static void drawOctahedron(Matrix4f mat, float r, float yaw, float cr, float cg, float cb, float ca) {
+    private static void drawVerticalWisp(Matrix4f mat, float r, float yBot, float yTop,
+                                         float cr, float cg, float cb, float ca) {
+        int segs = 10;
         BufferBuilder buf = Tesselator.getInstance().getBuilder();
-        buf.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
+        buf.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+        for (int i = 0; i < segs; i++) {
+            float a0 = (float) (i * 2.0 * Math.PI / segs);
+            float a1 = (float) ((i + 1) * 2.0 * Math.PI / segs);
+            float x0 = Mth.cos(a0) * r, z0 = Mth.sin(a0) * r;
+            float x1 = Mth.cos(a1) * r, z1 = Mth.sin(a1) * r;
+            buf.vertex(mat, x0, yBot, z0).color(cr, cg, cb, 0.0F).endVertex();
+            buf.vertex(mat, x1, yBot, z1).color(cr, cg, cb, 0.0F).endVertex();
+            buf.vertex(mat, x1, 0.0F, z1).color(cr, cg, cb, ca).endVertex();
+            buf.vertex(mat, x0, 0.0F, z0).color(cr, cg, cb, ca).endVertex();
+
+            buf.vertex(mat, x0, 0.0F, z0).color(cr, cg, cb, ca).endVertex();
+            buf.vertex(mat, x1, 0.0F, z1).color(cr, cg, cb, ca).endVertex();
+            buf.vertex(mat, x1, yTop, z1).color(cr, cg, cb, 0.0F).endVertex();
+            buf.vertex(mat, x0, yTop, z0).color(cr, cg, cb, 0.0F).endVertex();
+        }
+        BufferUploader.drawWithShader(buf.end());
+    }
+
+    /** Draws a spinning faceted diamond crystal purely using QUADS (degenerate-tip quad pyramids). */
+    private static void drawCrystalBox(Matrix4f mat, float r, float yaw, float cr, float cg, float cb, float ca) {
+        BufferBuilder buf = Tesselator.getInstance().getBuilder();
+        buf.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
         float c0 = Mth.cos(yaw), s0 = Mth.sin(yaw);
         float[] px = {r * c0, -r * s0, -r * c0, r * s0};
         float[] pz = {r * s0, r * c0, -r * s0, -r * c0};
+        float h = r * 1.35F;
         for (int i = 0; i < 4; i++) {
             int j = (i + 1) & 3;
-            // Upper pyramid face
-            buf.vertex(mat, 0, r * 1.25F, 0).color(cr, cg, cb, ca).endVertex();
+            // Upper facet as quad (tip doubled)
+            buf.vertex(mat, 0, h, 0).color(cr, cg, cb, ca).endVertex();
+            buf.vertex(mat, 0, h, 0).color(cr, cg, cb, ca).endVertex();
             buf.vertex(mat, px[i], 0, pz[i]).color(cr, cg, cb, ca * 0.85F).endVertex();
             buf.vertex(mat, px[j], 0, pz[j]).color(cr, cg, cb, ca * 0.85F).endVertex();
-            // Lower pyramid face
-            buf.vertex(mat, 0, -r * 1.25F, 0).color(cr, cg, cb, ca).endVertex();
+            // Lower facet as quad
+            buf.vertex(mat, 0, -h, 0).color(cr, cg, cb, ca).endVertex();
+            buf.vertex(mat, 0, -h, 0).color(cr, cg, cb, ca).endVertex();
             buf.vertex(mat, px[j], 0, pz[j]).color(cr, cg, cb, ca * 0.85F).endVertex();
             buf.vertex(mat, px[i], 0, pz[i]).color(cr, cg, cb, ca * 0.85F).endVertex();
         }
@@ -334,10 +395,9 @@ public final class RegionOrbController {
             float x1i = Mth.cos(a1) * rIn, z1i = Mth.sin(a1) * rIn;
             float x1o = Mth.cos(a1) * rOut, z1o = Mth.sin(a1) * rOut;
 
-            // Tilt around X axis
             buf.vertex(mat, x0i, -z0i * sinT, z0i * cosT).color(cr, cg, cb, ca).endVertex();
-            buf.vertex(mat, x0o, -z0o * sinT, z0o * cosT).color(cr, cg, cb, ca * 0.45F).endVertex();
-            buf.vertex(mat, x1o, -z1o * sinT, z1o * cosT).color(cr, cg, cb, ca * 0.45F).endVertex();
+            buf.vertex(mat, x0o, -z0o * sinT, z0o * cosT).color(cr, cg, cb, ca * 0.50F).endVertex();
+            buf.vertex(mat, x1o, -z1o * sinT, z1o * cosT).color(cr, cg, cb, ca * 0.50F).endVertex();
             buf.vertex(mat, x1i, -z1i * sinT, z1i * cosT).color(cr, cg, cb, ca).endVertex();
         }
         BufferUploader.drawWithShader(buf.end());

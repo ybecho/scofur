@@ -213,10 +213,10 @@ public final class WayfarerAtlasCommonMod implements ModInitializer {
                 if (mgr == null || player == null) return;
                 if (!player.level().dimension().location().toString().equals(dim)) return;
                 dev.wayfareratlas.region.RegionGridIndex.CompiledRegion cr = dev.wayfareratlas.region.RegionRegistry.region(dim, regionId);
-                if (cr == null || !cr.definition().useLightOrb) return;
+                if (cr == null) return;
                 net.minecraft.core.BlockPos orbPos = cr.effectiveOrbPos();
-                if (orbPos != null && player.distanceToSqr(orbPos.getX() + 0.5, orbPos.getY() + 1.25, orbPos.getZ() + 0.5) > 144.0) {
-                    return; // Anti-spoof distance check (12 blocks)
+                if (orbPos != null && player.distanceToSqr(orbPos.getX() + 0.5, orbPos.getY() + 2.0, orbPos.getZ() + 0.5) > 576.0) {
+                    return; // Anti-spoof distance check (24 blocks)
                 }
                 mgr.unlockRegion(server, player, dim, regionId, cr.effectiveCinematicAnchor(), true);
             });

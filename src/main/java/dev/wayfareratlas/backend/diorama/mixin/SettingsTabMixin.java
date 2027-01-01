@@ -2,24 +2,16 @@ package dev.wayfareratlas.backend.diorama.mixin;
 
 import dev.diorama.MapSession;
 import dev.diorama.SettingsScreen;
-import dev.wayfareratlas.backend.diorama.HardwareProfiler;
 import dev.wayfareratlas.backend.diorama.MapLevelBridge;
 import dev.wayfareratlas.codex.client.WayfarerConfigScreen;
 import dev.wayfareratlas.config.WayfarerClientConfig;
 import dev.wayfareratlas.legend.LegendLayersScreen;
-import java.util.List;
-import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.IntFunction;
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.components.AbstractWidget;
-import net.minecraft.client.gui.components.StringWidget;
 import net.minecraft.network.chat.Component;
-import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -29,20 +21,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Clean, uncluttered "探索渲染" ({@code diorama.settings.explore_render}) tab inside Diorama's
- * {@link SettingsScreen}: keeps only the most-used quick controls on the top page and routes
- * detailed settings, Legend Layers, Codex/Server toggles, and Developer LOD Testing to clean
- * secondary sub-screens ({@link WayfarerConfigScreen} &amp; {@link LegendLayersScreen}).
+ * {@link SettingsScreen}: keeps only quick exploration controls on the top page and routes
+ * detailed settings, Legend Layers, and (when unlocked via {@code /wayfarer dev on}) Dev Tools
+ * to {@link WayfarerConfigScreen} &amp; {@link LegendLayersScreen}.
  */
 @Mixin(targets = "dev.diorama.SettingsScreen$SettingsTab", remap = false)
 public abstract class SettingsTabMixin {
-    @Shadow(remap = false)
-    @Final
-    private List<AbstractWidget> wide;
-
-    @Shadow(remap = false)
-    @Final
-    private Set<AbstractWidget> headings;
-
     @Shadow(remap = false)
     abstract void toggle(String key, BooleanSupplier get, Consumer<Boolean> set);
 
@@ -58,9 +42,6 @@ public abstract class SettingsTabMixin {
     @Shadow(remap = false)
     abstract void lastTwoSideBySide();
 
-    @Unique
-    private StringWidget der$vramStatusLine;
-
     @Inject(method = "<init>", at = @At("TAIL"), remap = false, require = 0)
     private void der$populateExploreRenderTab(SettingsScreen outer, String key, CallbackInfo ci) {
         if (!"diorama.settings.explore_render".equals(key)) {
@@ -68,8 +49,6 @@ public abstract class SettingsTabMixin {
         }
 
         WayfarerClientConfig cfg = WayfarerClientConfig.get();
-        HardwareProfiler.probe();
-        Font font = Minecraft.getInstance().font;
 
         // --- Quick core toggles ---
         this.toggle("explore_enabled", () -> cfg.enabled, v -> {
@@ -99,7 +78,7 @@ public abstract class SettingsTabMixin {
             }
         );
 
-        // --- Clean 3-Category Secondary Sub-Menus ---
+        // --- Clean Secondary Sub-Menus ---
         this.heading("explore_section_submenus");
 
         this.open(
@@ -119,37 +98,14 @@ public abstract class SettingsTabMixin {
             Component.translatable("diorama.settings.explore_open_legend.btn"),
             () -> Minecraft.getInstance().setScreen(new LegendLayersScreen(outer))
         );
-        this.open(
-            "explore_open_dev",
-            Component.translatable("diorama.settings.explore_open_dev.btn"),
-            () -> Minecraft.getInstance().setScreen(new WayfarerConfigScreen(outer, WayfarerConfigScreen.TAB_DEV))
-        );
-        this.lastTwoSideBySide();
-    }
-
-    @Unique
-    private void der$refreshStatusText() {
-        if (this.der$vramStatusLine == null) {
-            return;
+        if (cfg.devModeEnabled) {
+            this.open(
+                "explore_open_dev",
+                Component.translatable("diorama.settings.explore_open_dev.btn"),
+                () -> Minecraft.getInstance().setScreen(new WayfarerConfigScreen(outer, WayfarerConfigScreen.TAB_DEV))
+            );
+            this.lastTwoSideBySide();
         }
-        WayfarerClientConfig cfg = WayfarerClientConfig.get();
-        HardwareProfiler.UsageEstimate est = HardwareProfiler.estimate(cfg);
-        String devTag = "";
-        if (cfg.devForcedLod >= 0) {
-            devTag += " | [DEV 仅LOD " + cfg.devForcedLod + "]";
-        }
-        if (cfg.devDisableFog) {
-            devTag += " | [DEV 无迷雾]";
-        }
-        ChatFormatting col = switch (est.risk()) {
-            case SAFE -> ChatFormatting.GREEN;
-            case CAUTION -> ChatFormatting.YELLOW;
-            case DANGER -> ChatFormatting.RED;
-        };
-        this.der$vramStatusLine.setMessage(Component.literal(String.format(
-            "12K 预估显存: %.0f MB [%s]%s",
-            est.totalVramMb(), est.risk(), devTag
-        )).withStyle(col));
     }
 
     @Unique

@@ -121,6 +121,11 @@ public interface MapBackend {
         return "未检测到预烘底图包";
     }
 
+    /** O(1) check whether loaded map packs contain prebaked base tiles for {@code lod} (1..3). */
+    default boolean hasPackBaseLod(int lod) {
+        return false;
+    }
+
     default void togglePauseBatchPrebake() {}
 
     default void cancelBatchPrebake() {}

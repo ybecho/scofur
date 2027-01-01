@@ -28,14 +28,13 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Tiered LOD caching & eviction for 12000x12000+ worlds under tight memory budgets:
+ * Tiered LOD caching &amp; eviction for 12000x12000+ worlds under tight memory budgets:
  * <ol>
- *   <li><b>Pinned overview floor</b> ({@code lod >= pinnedMinLod}, configurable 2..11): prewarmed
+ *   <li><b>Pinned overview base</b> ({@code lod >= overviewBaseLod}, configurable 1..3): prewarmed
  *       immediately on world entry and NEVER evicted, guaranteeing zero cloud flicker at any pan/zoom.</li>
- *   <li><b>Streaming detail pool</b> ({@code lod < pinnedMinLod}): loaded on-demand as the viewport
+ *   <li><b>Streaming detail pool</b> ({@code lod < overviewBaseLod}): loaded on-demand as the viewport
  *       moves (plus a tiny 3x3 ring around the player on join), evicted cleanly via LRU down to 75%
  *       of {@code maxStreamingTiles} (or 50% when JVM heap pressure > 88%).</li>
  *   <li><b>Live refresh hook</b> ({@link MapLevelBridge}): allows region unlocks and multiplayer tile
@@ -189,41 +188,29 @@ public abstract class MapLevelMixin implements MapLevelBridge {
             this.der$prewarmedMinLod = baseLod;
             this.der$prewarmQueue.clear();
 
-            int forced = AtlasTilePolicy.forcedLod();
-            if (forced >= 0) {
-                Set<TileKey> saved = s.saved(forced);
-                if (saved != null && !saved.isEmpty()) {
-                    for (TileKey key : saved) {
-                        if (!key.isCave()) {
-                            this.der$prewarmQueue.addLast(key);
-                        }
+            // Phase 1: Permanently prewarm & pin base map tiers (baseLod..11) — safely sealed under logical cloud mask!
+            for (int lod = TileKey.MAX_LOD; lod >= baseLod; lod--) {
+                Set<TileKey> saved = s.saved(lod);
+                if (saved == null || saved.isEmpty()) {
+                    continue;
+                }
+                for (TileKey key : saved) {
+                    if (!key.isCave()) {
+                        this.der$prewarmQueue.addLast(key);
                     }
                 }
-            } else {
-                // Phase 1: Permanently prewarm & pin base map tiers (baseLod..11) — safely sealed under logical cloud mask!
-                for (int lod = TileKey.MAX_LOD; lod >= baseLod; lod--) {
-                    Set<TileKey> saved = s.saved(lod);
-                    if (saved == null || saved.isEmpty()) {
-                        continue;
-                    }
-                    for (TileKey key : saved) {
-                        if (!key.isCave()) {
-                            this.der$prewarmQueue.addLast(key);
-                        }
-                    }
-                }
+            }
 
-                // Phase 2: Warm a tiny 3x3 LOD 0 ring immediately around the player so local walked area is crisp on join.
-                Entity viewer = MapSession.viewer();
-                if (viewer != null) {
-                    int centerTu = (int) Math.floor(Projection.u(viewer.getX(), viewer.getZ()) / Projection.TILE_UNITS);
-                    int centerTv = (int) Math.floor(Projection.v(viewer.getX(), viewer.getY(), viewer.getZ()) / Projection.TILE_UNITS);
-                    for (int du = -1; du <= 1; du++) {
-                        for (int dv = -1; dv <= 1; dv++) {
-                            TileKey near = new TileKey(TileKey.SURFACE, centerTu + du, centerTv + dv, 0);
-                            if (AtlasTilePolicy.isAllowedByExploration(near, this.minY, this.maxY)) {
-                                this.der$prewarmQueue.addLast(near);
-                            }
+            // Phase 2: Warm a tiny 3x3 LOD 0 ring immediately around the player so local walked area is crisp on join.
+            Entity viewer = MapSession.viewer();
+            if (viewer != null) {
+                int centerTu = (int) Math.floor(Projection.u(viewer.getX(), viewer.getZ()) / Projection.TILE_UNITS);
+                int centerTv = (int) Math.floor(Projection.v(viewer.getX(), viewer.getY(), viewer.getZ()) / Projection.TILE_UNITS);
+                for (int du = -1; du <= 1; du++) {
+                    for (int dv = -1; dv <= 1; dv++) {
+                        TileKey near = new TileKey(TileKey.SURFACE, centerTu + du, centerTv + dv, 0);
+                        if (AtlasTilePolicy.isAllowedByExploration(near, this.minY, this.maxY)) {
+                            this.der$prewarmQueue.addLast(near);
                         }
                     }
                 }
@@ -244,19 +231,8 @@ public abstract class MapLevelMixin implements MapLevelBridge {
         }
     }
 
-    @Inject(method = "standIn(Ldev/diorama/bake/TileKey;)Ldev/diorama/render/MapTile;", at = @At("HEAD"), cancellable = true, remap = false)
-    private void der$blockOtherLodStandIn(TileKey key, CallbackInfoReturnable<MapTile> cir) {
-        if (!AtlasTilePolicy.isLodPermitted(key)) {
-            cir.setReturnValue(null);
-        }
-    }
-
     @Inject(method = "loadSaved(Ldev/diorama/bake/TileKey;Ldev/diorama/data/TileStore;)V", at = @At("HEAD"), cancellable = true, remap = false)
     private void der$filterSavedTileLoad(TileKey key, TileStore store, CallbackInfo ci) {
-        if (!AtlasTilePolicy.isLodPermitted(key)) {
-            ci.cancel();
-            return;
-        }
         if (!AtlasTilePolicy.isAllowedByExploration(key, this.minY, this.maxY)) {
             this.emptyTiles.add(key);
             ci.cancel();

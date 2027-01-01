@@ -23,15 +23,6 @@ public final class AtlasTilePolicy {
     private AtlasTilePolicy() {}
 
     /**
-     * Returns the effective forced LOD ({@code 0..11}) if dev single-LOD isolation is active,
-     * or {@code -1} in normal automatic LOD mode.
-     */
-    public static int forcedLod() {
-        int f = WayfarerClientConfig.get().devForcedLod;
-        return f >= 0 ? Mth.clamp(f, 0, TileKey.MAX_LOD) : -1;
-    }
-
-    /**
      * Returns the target base map LOD ({@code 1..3}) selected by the user for map-pack prebaked base tiles.
      */
     public static int overviewBaseLod() {
@@ -76,23 +67,7 @@ public final class AtlasTilePolicy {
      * stream dynamically via LRU.
      */
     public static boolean isPinned(TileKey key) {
-        if (key == null || key.isCave()) {
-            return false;
-        }
-        int f = forcedLod();
-        if (f >= 0) {
-            return key.lod() == f;
-        }
-        return key.lod() >= overviewBaseLod();
-    }
-
-    /** Whether {@code key} is permitted to load or stand-in under current dev LOD lock. */
-    public static boolean isLodPermitted(TileKey key) {
-        if (key == null || key.isCave()) {
-            return true;
-        }
-        int f = forcedLod();
-        return f < 0 || key.lod() == f;
+        return key != null && !key.isCave() && key.lod() >= overviewBaseLod();
     }
 
     /** Whether fog overlay & exploration visibility gating are bypassed (non-destructive dev mode). */

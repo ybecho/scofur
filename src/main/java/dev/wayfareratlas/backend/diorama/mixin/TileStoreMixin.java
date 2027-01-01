@@ -45,10 +45,28 @@ public abstract class TileStoreMixin {
         if (NativePrebakePacker.isTempPackerStore(this.folder)) {
             return;
         }
-        if (AtlasTilePolicy.shouldSkipShrinkForUnlockedBase(key)) {
-            TileStore.Saved existing = this.readSaved(key);
-            if (existing != null && existing.pixels() != null) {
-                cir.setReturnValue(existing);
+        // Hard Lock: NEVER allow Diorama's real-time shrink to overwrite any base-map tile (lod >= baseLod)
+        // that already exists in the loaded map pack OR inside an unlocked region!
+        if (key != null && !key.isCave() && key.lod() >= AtlasTilePolicy.overviewBaseLod()) {
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            String dim = (mc != null && mc.level != null) ? mc.level.dimension().location().toString() : "minecraft:overworld";
+            boolean protectedPackTile = NativePrebakePacker.hasPackBaseTile(dim, key.lod(), key.tileU(), key.tileV());
+            if (protectedPackTile || AtlasTilePolicy.shouldSkipShrinkForUnlockedBase(key)) {
+                TileStore.Saved existing = this.readSaved(key);
+                if (existing != null && existing.pixels() != null) {
+                    cir.setReturnValue(existing);
+                    return;
+                }
+                if (protectedPackTile) {
+                    java.nio.file.Path worldDir = (mc != null && mc.getSingleplayerServer() != null)
+                        ? mc.getSingleplayerServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
+                        : null;
+                    TileStore.Saved fromPack = NativePrebakePacker.readPackTile(worldDir, dim, key);
+                    if (fromPack != null && fromPack.pixels() != null) {
+                        cir.setReturnValue(fromPack);
+                        return;
+                    }
+                }
             }
         }
     }

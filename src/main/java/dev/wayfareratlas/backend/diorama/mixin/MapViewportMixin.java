@@ -29,7 +29,6 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Draws the 3D terrain-hugging chunk dwell-time heatmap overlay on top of visible Diorama tiles
@@ -172,14 +171,6 @@ public abstract class MapViewportMixin {
         }
     }
 
-    @Inject(method = "lodFor(Ldev/diorama/render/MapLevel;Ldev/diorama/render/MapViewport$View;)I", at = @At("HEAD"), cancellable = true, remap = false)
-    private static void der$devForceSingleLod(MapLevel level, MapViewport.View view, CallbackInfoReturnable<Integer> cir) {
-        int forced = AtlasTilePolicy.forcedLod();
-        if (forced >= 0 && view.layer() == TileKey.SURFACE) {
-            cir.setReturnValue(forced);
-        }
-    }
-
     @Inject(method = "drawFog", at = @At("HEAD"), cancellable = true, require = 0)
     private void der$devDisableFogOverlay(
         GuiGraphics graphics,
@@ -233,7 +224,7 @@ public abstract class MapViewportMixin {
         float night,
         CallbackInfo ci
     ) {
-        if (view == null || view.layer() != TileKey.SURFACE || AtlasTilePolicy.forcedLod() >= 0) {
+        if (view == null || view.layer() != TileKey.SURFACE) {
             return;
         }
         int lod = MapViewport.lodFor(level, view);
@@ -261,7 +252,8 @@ public abstract class MapViewportMixin {
         for (int tu = tu0; tu <= tu1; tu++) {
             for (int tv = tv0; tv <= tv1; tv++) {
                 TileKey key = new TileKey(TileKey.SURFACE, tu, tv, baseLod);
-                MapTile tile = level.standIn(key);
+                // Actively request baseLod underlay via level.want() so it is ALWAYS loaded beneath finer LODs!
+                MapTile tile = level.want(key, 0.0);
                 if (tile == null || tile.texture() == null) {
                     continue;
                 }

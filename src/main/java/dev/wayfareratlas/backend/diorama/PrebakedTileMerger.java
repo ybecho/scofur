@@ -1,8 +1,6 @@
 package dev.wayfareratlas.backend.diorama;
 
-import dev.wayfareratlas.region.ExploredChunkStore;
 import dev.wayfareratlas.region.RegionGridIndex;
-import dev.wayfareratlas.region.RegionRegistry;
 
 import dev.diorama.Facing;
 import dev.diorama.Projection;
@@ -13,13 +11,11 @@ import dev.diorama.bake.TileKey;
 import dev.diorama.bake.TileSpots;
 import dev.diorama.data.TileStore;
 import dev.wayfareratlas.config.WayfarerClientConfig;
-import dev.wayfareratlas.backend.diorama.MapLevelBridge;
 import dev.wayfareratlas.util.SafeFiles;
 import dev.diorama.render.MapLevel;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -53,14 +49,6 @@ public final class PrebakedTileMerger {
     });
 
     private PrebakedTileMerger() {}
-
-    /**
-     * Computes all LOD 0 surface {@link TileKey}s that could project any chunk of {@code region},
-     * padded slightly outward so the smooth border feather band never clips on a tile boundary.
-     */
-    public static Set<TileKey> tileKeysForRegion(RegionGridIndex.CompiledRegion region, int minY, int maxY) {
-        return tileKeysForRegionAtLod(region, minY, maxY, 0);
-    }
 
     /**
      * Computes all surface {@link TileKey}s at a specific {@code lod} (0..11) covering {@code region}.
@@ -110,115 +98,6 @@ public final class PrebakedTileMerger {
             }
         }
         return keys;
-    }
-
-    /** Convenience overload merging a single region. */
-    public static CompletableFuture<List<TileKey>> mergeRegionAsync(
-        MapLevel map,
-        TileStore liveStore,
-        TileStore prebakedStore,
-        RegionGridIndex index,
-        RegionGridIndex.CompiledRegion region
-    ) {
-        return mergeRegionAsync(
-            map, liveStore, prebakedStore, index, region,
-            region == null ? List.of() : List.of(region)
-        );
-    }
-
-    /**
-     * Asynchronously clips, smooth-feathers, and merges all available pre-baked tiles for
-     * {@code region} into {@code liveStore} (evaluating combined weights across {@code allUnlocked}
-     * so shared borders with already-unlocked neighbors reach full opacity 255 seamlessly), then
-     * rebuilds overview tiles immediately and notifies {@code map}.
-     *
-     * @return future completing with LOD 0 keys that were NOT yet pre-baked.
-     */
-    public static CompletableFuture<List<TileKey>> mergeRegionAsync(
-        MapLevel map,
-        TileStore liveStore,
-        TileStore prebakedStore,
-        RegionGridIndex index,
-        RegionGridIndex.CompiledRegion region,
-        List<RegionGridIndex.CompiledRegion> allUnlocked
-    ) {
-        return mergeRegionAtLodAsync(map, liveStore, prebakedStore, index, region, allUnlocked, AtlasTilePolicy.overviewBaseLod());
-    }
-
-    /**
-     * Top-Down LOD-aware region merger: clips, 32-block smooth-feathers, and merges all pre-baked
-     * tiles at {@code targetLod} (default {@code LOD 3}, only ~4–10 tiles per region → &lt; 0.1s!)
-     * into {@code liveStore}, rebuilds upper overviews ({@code targetLod+1..11}), and refreshes GPU
-     * immediately so native fog clears instantaneously upon region unlock.
-     *
-     * @return future completing with {@code targetLod} keys not yet pre-baked (for sub-second urgent baking).
-     */
-    public static CompletableFuture<List<TileKey>> mergeRegionAtLodAsync(
-        MapLevel map,
-        TileStore liveStore,
-        TileStore prebakedStore,
-        RegionGridIndex index,
-        RegionGridIndex.CompiledRegion region,
-        List<RegionGridIndex.CompiledRegion> allUnlocked,
-        int targetLod
-    ) {
-        if (map == null || liveStore == null || region == null) {
-            return CompletableFuture.completedFuture(List.of());
-        }
-        int minY = map.minY();
-        int maxY = map.maxY();
-        Facing facing = Projection.facing();
-        int lod = Math.max(0, Math.min(TileKey.MAX_LOD, targetLod));
-        Set<TileKey> targetKeys = tileKeysForRegionAtLod(region, minY, maxY, lod);
-        List<RegionGridIndex.CompiledRegion> effectiveUnlocked =
-            (allUnlocked == null || allUnlocked.isEmpty()) ? List.of(region) : List.copyOf(allUnlocked);
-        double featherOutward = WayfarerClientConfig.get().smoothRegionBorderMask
-            ? (index != null ? index.outwardFeatherBlocks() : DEFAULT_OUTWARD_FEATHER_BLOCKS)
-            : 0.0;
-
-        return CompletableFuture.supplyAsync(() -> {
-            List<TileKey> missingKeys = new ArrayList<>();
-            if (prebakedStore == null || targetKeys.isEmpty()) {
-                missingKeys.addAll(targetKeys);
-                return missingKeys;
-            }
-
-            Set<TileKey> refreshed = new HashSet<>();
-            for (TileKey key : targetKeys) {
-                TileStore.Saved src = prebakedStore.readSaved(key);
-                if (src == null || src.pixels() == null) {
-                    missingKeys.add(key);
-                    continue;
-                }
-                if (clipAndMergeTile(
-                    liveStore, index, effectiveUnlocked, facing, key,
-                    src.pixels(), src.blockLight(), src.spots(), featherOutward
-                )) {
-                    refreshed.add(key);
-                    TileKey p = key;
-                    for (int up = key.lod() + 1; up <= TileKey.MAX_LOD; up++) {
-                        p = p.parent();
-                        refreshed.add(p);
-                    }
-                }
-            }
-
-            if (!refreshed.isEmpty()) {
-                try {
-                    liveStore.catchUp();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-                if ((Object) map instanceof MapLevelBridge bridge) {
-                    bridge.der$refreshSavedTiles(refreshed);
-                }
-                LOGGER.info(
-                    "[Wayfarer Atlas] Merged {} pre-baked LOD {}+ tiles for unlocked region '{}' ({} pending bake)",
-                    refreshed.size(), lod, region.definition().id, missingKeys.size()
-                );
-            }
-            return missingKeys;
-        }, MERGE_POOL);
     }
 
     /**
@@ -301,38 +180,7 @@ public final class PrebakedTileMerger {
     }
 
     /**
-     * O(1) direct in-memory merge for a single freshly baked urgent LOD 0 {@link TileImage}.
-     * Avoids re-reading {@code prebakedStore} from disk and avoids re-scanning the entire region.
-     *
-     * @return {@code true} if any pixel in {@code liveStore} changed.
-     */
-    public static boolean mergeSingleTileImage(
-        MapLevel map,
-        TileStore liveStore,
-        RegionGridIndex index,
-        List<RegionGridIndex.CompiledRegion> allUnlocked,
-        TileKey key,
-        TileImage freshImage
-    ) {
-        if (map == null || liveStore == null || index == null || key == null
-            || freshImage == null || !freshImage.isFull() || allUnlocked == null || allUnlocked.isEmpty()) {
-            return false;
-        }
-        int[][] mips = freshImage.mips();
-        if (mips == null || mips.length == 0 || mips[0] == null) {
-            return false;
-        }
-        double featherOutward = WayfarerClientConfig.get().smoothRegionBorderMask
-            ? index.outwardFeatherBlocks()
-            : 0.0;
-        return clipAndMergeTile(
-            liveStore, index, allUnlocked, Projection.facing(), key,
-            mips[0], freshImage.blockLight(), freshImage.spots(), featherOutward
-        );
-    }
-
-    /**
-     * Block-accurate polygon clipping and smoothstep alpha feathering for a single LOD 0 tile.
+     * Block-accurate polygon clipping and smoothstep alpha feathering for a single tile.
      */
     private static boolean clipAndMergeTile(
         TileStore liveStore,

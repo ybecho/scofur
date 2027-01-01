@@ -208,6 +208,13 @@ public final class DioramaMapBackend implements MapBackend {
     }
 
     @Override
+    public boolean hasPackBaseLod(int lod) {
+        Minecraft mc = Minecraft.getInstance();
+        String dim = mc.level != null ? mc.level.dimension().location().toString() : "minecraft:overworld";
+        return !NativePrebakePacker.packBaseTiles(dim, lod).isEmpty();
+    }
+
+    @Override
     public PrebakeStatus batchPrebakeStatus() {
         return NativePrebakePacker.status();
     }

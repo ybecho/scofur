@@ -110,7 +110,8 @@ public class WayfarerConfigScreen extends Screen {
     public WayfarerConfigScreen(Screen parent, int initialTab) {
         super(Component.translatable("config.wayfarer_atlas.title"));
         this.parent = parent;
-        this.activeTab = Mth.clamp(initialTab, 0, TAB_LABELS.length - 1);
+        int maxTab = WayfarerClientConfig.get().devModeEnabled ? TAB_DEV : TAB_UI;
+        this.activeTab = Mth.clamp(initialTab, 0, maxTab);
 
         if (WayfarerAtlasClientMod.isInWorld() && WayfarerAtlasClientMod.isServerHasMod()) {
             this.srvCodex = WayfarerAtlasClientMod.isServerCodexEnabled();
@@ -188,9 +189,11 @@ public class WayfarerConfigScreen extends Screen {
             List<Row> all = new ArrayList<>();
             this.collectTabRows(TAB_EXPLORE, all);
             this.collectTabRows(TAB_UI, all);
-            this.collectTabRows(TAB_DEV, all);
             this.collectSubRows(SUB_BUTTONS, all);
             this.collectSubRows(SUB_VRAM, all);
+            if (WayfarerClientConfig.get().devModeEnabled) {
+                this.collectTabRows(TAB_DEV, all);
+            }
             this.rows.add(new HeaderRow("搜索结果: \"" + this.searchQuery + "\""));
             int matched = 0;
             for (Row r : all) {
@@ -265,16 +268,15 @@ public class WayfarerConfigScreen extends Screen {
     private void buildExploreRows() {
         WayfarerClientConfig cfg = WayfarerClientConfig.get();
 
-        this.rows.add(new InfoBannerRow(() -> {
-            Path wd = resolveCurrentWorldDir();
-            List<String> packs = dev.wayfareratlas.util.MapPackLoader.discoverZipPackNames(wd);
-            int regCount = currentDimensionRegions().size();
-            String packLods = MapBackendRegistry.active().availablePackLodsSummary();
-            if (packs.isEmpty()) {
-                return "区域 " + regCount + " 个 · 底图包: " + packLods;
-            }
-            return "地图包(" + packs.size() + ") · 区域 " + regCount + " 个 · " + packLods;
-        }));
+        // Compute pack summary ONCE when building rows (never scan disk/zips inside per-frame render()!)
+        Path wd = resolveCurrentWorldDir();
+        List<String> packs = dev.wayfareratlas.util.MapPackLoader.discoverZipPackNames(wd);
+        int regCount = currentDimensionRegions().size();
+        String packLods = MapBackendRegistry.active().availablePackLodsSummary();
+        String cachedPackSummary = packs.isEmpty()
+            ? ("区域 " + regCount + " 个 · 底图包: " + packLods)
+            : ("地图包(" + packs.size() + ") · 区域 " + regCount + " 个 · " + packLods);
+        this.rows.add(new InfoBannerRow(() -> cachedPackSummary));
 
         this.rows.add(new HeaderRow("探索规则"));
         this.rows.add(new ToggleRow(
@@ -322,21 +324,27 @@ public class WayfarerConfigScreen extends Screen {
         ));
         this.rows.add(new CycleRow(
             "底图精度 (地图包)",
-            "选择开塔解锁后从地图包读取的静态底图层级。已解锁区域跑图时自动截止于底图层下方（如选 LOD 3 则实时渲染 LOD 0~2），绝不重复覆盖。",
-            () -> switch (cfg.packBaseMapLod) {
-                case 1 -> "LOD 1 (超清 · 实时仅LOD0)";
-                case 2 -> "LOD 2 (高清 · 实时LOD0~1)";
-                default -> "LOD 3 (轻量 · 实时LOD0~2)";
+            "选择开塔解锁后从地图包读取的静态底图层级。已解锁区域跑图时自动截止于底图层下方，绝不重复覆盖。若地图包不含该层级将弹出缺失提示。",
+            () -> {
+                boolean has = MapBackendRegistry.active().hasPackBaseLod(cfg.packBaseMapLod);
+                String tag = has ? "" : " [缺失!]";
+                return switch (cfg.packBaseMapLod) {
+                    case 1 -> "LOD 1 (超清)" + tag;
+                    case 2 -> "LOD 2 (高清)" + tag;
+                    default -> "LOD 3 (轻量)" + tag;
+                };
             },
             () -> {
                 cfg.packBaseMapLod = cfg.packBaseMapLod >= 3 ? 1 : cfg.packBaseMapLod + 1;
                 WayfarerClientConfig.save();
                 MapBackendRegistry.active().applyCacheSettingsNow();
+                updateBaseLodBanner(cfg.packBaseMapLod);
             },
             () -> {
                 cfg.packBaseMapLod = cfg.packBaseMapLod <= 1 ? 3 : cfg.packBaseMapLod - 1;
                 WayfarerClientConfig.save();
                 MapBackendRegistry.active().applyCacheSettingsNow();
+                updateBaseLodBanner(cfg.packBaseMapLod);
             }
         ));
         this.rows.add(new ActionRow(
@@ -408,6 +416,23 @@ public class WayfarerConfigScreen extends Screen {
             }
         ));
 
+        this.rows.add(new ToggleRow(
+            "开塔解锁演出",
+            "吸收光团解锁区域时播放光柱环绕镜头 + 大地图迷雾从锚点向外散开动效。",
+            () -> cfg.unlockCinematicEnabled,
+            v -> { cfg.unlockCinematicEnabled = v; WayfarerClientConfig.save(); }
+        ));
+        this.rows.add(new ActionRow(
+            "显存与性能 (PC)",
+            "进入二级菜单配置 PC 端高清流式上限、DXT5 硬件纹理压缩与一键自动调优。",
+            "打开 →",
+            0x2D88A8,
+            () -> {
+                this.subPage = SUB_VRAM;
+                this.scrollY = 0.0;
+                this.rebuildRows();
+            }
+        ));
         this.rows.add(new HeaderRow("全屏地图显示"));
         this.rows.add(new ActionRow(
             "地图按钮布局",
@@ -589,8 +614,8 @@ public class WayfarerConfigScreen extends Screen {
     private void buildVramSubRows() {
         WayfarerClientConfig cfg = WayfarerClientConfig.get();
         this.rows.add(new ActionRow(
-            "开发调试 / PC 显存与 LOD 优化",
-            "返回「开发调试」主页面。",
+            "界面与显示 / PC 显存与性能优化",
+            "返回「界面与显示」主页面。",
             "← 返回",
             0x3A4E68,
             () -> {
@@ -665,30 +690,7 @@ public class WayfarerConfigScreen extends Screen {
             this.selectedRegionIdx = 0;
         }
 
-        this.rows.add(new HeaderRow("PC 端显存与演出调试"));
-        this.rows.add(new ActionRow(
-            "显存与 LOD 优化 (PC)",
-            "进入二级菜单配置 PC 端流式上限、DXT5 硬件纹理压缩、局部高清常驻与自动调优。",
-            "打开 →",
-            0x2D88A8,
-            () -> {
-                this.subPage = SUB_VRAM;
-                this.scrollY = 0.0;
-                this.rebuildRows();
-            }
-        ));
-        this.rows.add(new ToggleRow(
-            "开塔解锁演出",
-            "激活区域塔时播放光柱环绕镜头 + 大地图迷雾从塔向外散开动效。",
-            () -> cfg.unlockCinematicEnabled,
-            v -> { cfg.unlockCinematicEnabled = v; WayfarerClientConfig.save(); }
-        ));
-        this.rows.add(new ToggleRow(
-            "首开延迟传送",
-            "首次激活塔并触发数据包传送时，先播放完开塔演出再执行原传送。",
-            () -> cfg.interceptFirstFunctionWarp,
-            v -> { cfg.interceptFirstFunctionWarp = v; WayfarerClientConfig.save(); }
-        ));
+        this.rows.add(new HeaderRow("迷雾调试（危险）"));
         this.rows.add(new ToggleRow(
             "一键关闭迷雾",
             "非破坏性关闭全图迷雾以便测试；关掉即恢复。",
@@ -697,7 +699,7 @@ public class WayfarerConfigScreen extends Screen {
                 cfg.devDisableFog = v;
                 WayfarerClientConfig.save();
                 MapBackendRegistry.active().applyCacheSettingsNow();
-                this.statusBanner = v ? "迷雾已关闭" : "已恢复正常探索迷雾";
+                this.statusBanner = v ? "⚠ 迷雾已关闭（调试模式）" : "已恢复正常探索迷雾";
             }
         ));
 
@@ -852,7 +854,8 @@ public class WayfarerConfigScreen extends Screen {
         g.fill(this.sidebarX, this.sidebarY, this.sidebarX + SIDEBAR_W, this.listY + this.listH, 0xAA0E131C);
         g.fill(this.sidebarX + SIDEBAR_W, this.sidebarY, this.sidebarX + SIDEBAR_W + 1, this.listY + this.listH, 0xFF253042);
 
-        for (int i = 0; i < TAB_LABELS.length; i++) {
+        int visibleTabs = WayfarerClientConfig.get().devModeEnabled ? TAB_LABELS.length : (TAB_LABELS.length - 1);
+        for (int i = 0; i < visibleTabs; i++) {
             int ty = this.sidebarY + 4 + i * (SIDEBAR_TAB_H + 2);
             boolean active = (i == this.activeTab) && (this.searchQuery == null || this.searchQuery.isEmpty());
             boolean hovered = mouseX >= this.sidebarX && mouseX < this.sidebarX + SIDEBAR_W
@@ -906,7 +909,8 @@ public class WayfarerConfigScreen extends Screen {
         g.fill(0, footTop + 1, this.width, this.height, 0xCC11161F);
 
         if (this.statusBanner != null && !this.statusBanner.isEmpty()) {
-            g.drawCenteredString(this.font, this.statusBanner, this.width / 2, footTop - 12, 0xFF6BE8B4);
+            int bannerCol = this.statusBanner.startsWith("⚠") ? 0xFFFFB84D : 0xFF6BE8B4;
+            g.drawCenteredString(this.font, this.statusBanner, this.width / 2, footTop - 12, bannerCol);
         }
 
         super.render(g, mouseX, mouseY, partialTick);
@@ -927,7 +931,8 @@ public class WayfarerConfigScreen extends Screen {
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
         // Left vertical sidebar clicks
         if (button == 0 && mouseX >= this.sidebarX && mouseX < this.sidebarX + SIDEBAR_W) {
-            for (int i = 0; i < TAB_LABELS.length; i++) {
+            int visibleTabs = WayfarerClientConfig.get().devModeEnabled ? TAB_LABELS.length : (TAB_LABELS.length - 1);
+        for (int i = 0; i < visibleTabs; i++) {
                 int ty = this.sidebarY + 4 + i * (SIDEBAR_TAB_H + 2);
                 if (mouseY >= ty && mouseY < ty + SIDEBAR_TAB_H) {
                     boolean hadSearch = this.searchQuery != null && !this.searchQuery.isEmpty();
@@ -996,6 +1001,14 @@ public class WayfarerConfigScreen extends Screen {
     }
 
     // ==================== Actions & Persistence ====================
+
+    private void updateBaseLodBanner(int lod) {
+        if (MapBackendRegistry.active().hasPackBaseLod(lod)) {
+            this.statusBanner = "✓ 已切换至 LOD " + lod + " 底图（地图包已就绪）";
+        } else {
+            this.statusBanner = "⚠ 当前地图包缺少 LOD " + lod + " 底图！请选择已有层级或补充底图包";
+        }
+    }
 
     private void performNonDestructiveSoftReset() {
         ExploredChunkStore store = ExploredChunkStore.active();

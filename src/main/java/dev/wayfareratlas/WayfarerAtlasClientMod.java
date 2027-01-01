@@ -433,11 +433,33 @@ public final class WayfarerAtlasClientMod implements ClientModInitializer {
                     mc.setScreen(new WayfarerConfigScreen(mc.screen, WayfarerConfigScreen.TAB_EXPLORE));
                     return 1;
                 }))
-                .then(ClientCommandManager.literal("dev").executes(ctx -> {
-                    Minecraft mc = Minecraft.getInstance();
-                    mc.setScreen(new WayfarerConfigScreen(mc.screen, WayfarerConfigScreen.TAB_DEV));
-                    return 1;
-                }))
+                .then(ClientCommandManager.literal("dev")
+                    .executes(ctx -> {
+                        WayfarerClientConfig cfg = WayfarerClientConfig.get();
+                        if (!cfg.devModeEnabled) {
+                            ctx.getSource().sendFeedback(Component.literal("§e[Wayfarer Atlas] 开发调试选项当前已隐藏，请输入 §b/wayfarer dev on §e开启。"));
+                            return 1;
+                        }
+                        Minecraft mc = Minecraft.getInstance();
+                        mc.setScreen(new WayfarerConfigScreen(mc.screen, WayfarerConfigScreen.TAB_DEV));
+                        return 1;
+                    })
+                    .then(ClientCommandManager.literal("on").executes(ctx -> {
+                        WayfarerClientConfig cfg = WayfarerClientConfig.get();
+                        cfg.devModeEnabled = true;
+                        WayfarerClientConfig.save();
+                        ctx.getSource().sendFeedback(Component.literal("§a[Wayfarer Atlas] 已开启开发调试选项（设置页将显示「开发调试」栏，也可输入 /wayfarer dev 直达）。"));
+                        return 1;
+                    }))
+                    .then(ClientCommandManager.literal("off").executes(ctx -> {
+                        WayfarerClientConfig cfg = WayfarerClientConfig.get();
+                        cfg.devModeEnabled = false;
+                        cfg.devDisableFog = false;
+                        WayfarerClientConfig.save();
+                        MapBackendRegistry.active().applyCacheSettingsNow();
+                        ctx.getSource().sendFeedback(Component.literal("§7[Wayfarer Atlas] 已隐藏开发调试选项并恢复正常迷雾。"));
+                        return 1;
+                    })))
                 .then(ClientCommandManager.literal("legend").executes(ctx -> {
                     Minecraft mc = Minecraft.getInstance();
                     mc.setScreen(new LegendLayersScreen(mc.screen));

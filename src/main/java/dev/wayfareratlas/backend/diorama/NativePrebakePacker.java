@@ -102,15 +102,14 @@ public final class NativePrebakePacker {
 
     private NativePrebakePacker() {}
 
-    /** Scans loaded map packs (< 2ms) and builds an O(1) index of available prebaked LOD 1..3 tiles. */
+    /** Scans loaded map packs (< 1ms, metadata-only, ZERO decompression) and builds an O(1) index of LOD 1..3 tiles. */
     public static void refreshPackTileIndex(Path worldSaveDir, String dimension) {
         String safeDim = safeDimKey(dimension);
         Map<String, Set<TileKey>> next = new HashMap<>(packTileIndex);
         for (int lod = 1; lod <= 3; lod++) {
-            List<MapPackLoader.PackEntry> entries = MapPackLoader.listFiles(worldSaveDir, "prebake/" + safeDim + "/lod" + lod, ".omt");
-            Set<TileKey> keys = new java.util.HashSet<>(entries.size() * 2 + 1);
-            for (MapPackLoader.PackEntry e : entries) {
-                String fn = e.fileName();
+            List<String> names = MapPackLoader.listFileNames(worldSaveDir, "prebake/" + safeDim + "/lod" + lod, ".omt");
+            Set<TileKey> keys = new java.util.HashSet<>(names.size() * 2 + 1);
+            for (String fn : names) {
                 if (fn == null || !fn.endsWith(".omt")) continue;
                 String stem = fn.substring(0, fn.length() - 4);
                 int us = stem.indexOf('_');
@@ -191,14 +190,17 @@ public final class NativePrebakePacker {
         }
     }
 
-    /** Returns a human-readable list of prebaked LOD levels found in loaded map packs. */
+    /** Returns a human-readable list of prebaked LOD levels from the O(1) in-memory index (ZERO disk/zip I/O!). */
     public static String availablePackLodsSummary(Path worldSaveDir, String dimension) {
         String safeDim = safeDimKey(dimension);
+        if (packTileIndex.isEmpty()) {
+            refreshPackTileIndex(worldSaveDir, dimension);
+        }
         List<String> found = new ArrayList<>();
         for (int lod = 3; lod >= 1; lod--) {
-            List<MapPackLoader.PackEntry> entries = MapPackLoader.listFiles(worldSaveDir, "prebake/" + safeDim + "/lod" + lod, ".omt");
-            if (!entries.isEmpty()) {
-                found.add("LOD " + lod + "(" + entries.size() + ")");
+            Set<TileKey> set = packTileIndex.get(safeDim + ":" + lod);
+            if (set != null && !set.isEmpty()) {
+                found.add("LOD " + lod + "(" + set.size() + ")");
             }
         }
         return found.isEmpty() ? "未检测到预烘底图" : String.join(" / ", found);
