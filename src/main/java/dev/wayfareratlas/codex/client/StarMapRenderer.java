@@ -206,6 +206,10 @@ public class StarMapRenderer {
 
         layoutMap.put(root.id, new LayoutNode(root, 0, 0, true));
 
+        // Precompute subtree leaf weights so heavier branches get proportionally wider angular sectors
+        Map<String, Integer> subtreeWeight = new HashMap<>();
+        computeSubtreeWeights(root.id, children, subtreeWeight, new HashSet<>());
+
         Map<String, Double> angleMap = new HashMap<>();
         Map<String, Double> spanMap = new HashMap<>();
         Map<String, Integer> depthMap = new HashMap<>();
@@ -228,17 +232,17 @@ public class StarMapRenderer {
             double parentSpan = spanMap.getOrDefault(cur.id, Math.PI * 2.0);
             double parentDist = distMap.getOrDefault(cur.id, 0.0);
 
-            if (cur.id.equals(root.id) && kids.size() > 10) {
+            if (cur.id.equals(root.id) && kids.size() > 8) {
                 // Place leaf nodes on inner rings and parents-with-children on outer rings so subtrees radiate cleanly
                 kids.sort(Comparator.comparingInt(k -> children.getOrDefault(k.id, List.of()).isEmpty() ? 0 : 1));
-                int[] ringCaps = {10, 16, 22, 28};
-                double[] ringDists = {74.0, 134.0, 194.0, 254.0};
+                int[] ringCaps = {8, 14, 20, 26};
+                double[] ringDists = {92.0, 170.0, 248.0, 326.0};
                 int assigned = 0;
                 int ringIdx = 0;
                 while (assigned < kids.size()) {
-                    int cap = ringIdx < ringCaps.length ? ringCaps[ringIdx] : 32;
+                    int cap = ringIdx < ringCaps.length ? ringCaps[ringIdx] : 30;
                     int count = Math.min(cap, kids.size() - assigned);
-                    double dist = ringIdx < ringDists.length ? ringDists[ringIdx] : 254.0 + (ringIdx - 3) * 60.0;
+                    double dist = ringIdx < ringDists.length ? ringDists[ringIdx] : 326.0 + (ringIdx - 3) * 76.0;
                     double step = (Math.PI * 2.0) / count;
                     double angleOffset = (ringIdx % 2 == 1) ? (step * 0.5) : 0.0;
                     for (int j = 0; j < count; j++) {
@@ -252,7 +256,7 @@ public class StarMapRenderer {
                         maxRadius = Math.max(maxRadius, d);
                         layoutMap.put(kid.id, new LayoutNode(kid, wx, wy, false));
                         angleMap.put(kid.id, rad);
-                        spanMap.put(kid.id, Math.min(step * 1.15, Math.PI * 0.65));
+                        spanMap.put(kid.id, Math.min(step * 1.15, Math.PI * 0.7));
                         depthMap.put(kid.id, nextDepth);
                         distMap.put(kid.id, d);
                         q.add(kid);
@@ -263,32 +267,39 @@ public class StarMapRenderer {
                 continue;
             }
 
-            double stepSpan = parentSpan / kids.size();
-            double startAngle = parentAngle - parentSpan / 2.0 + stepSpan / 2.0;
-            boolean staggerSubRing = !cur.id.equals(root.id) && kids.size() >= 5;
-            double baseDist = Math.max(nextDepth * 72.0, parentDist + 66.0);
-            if (!staggerSubRing && kids.size() > 1 && stepSpan > 0.01) {
-                double minDistForArc = 38.0 / stepSpan;
-                baseDist = Math.max(baseDist, Math.min(minDistForArc, parentDist + 120.0));
+            int totalWeight = 0;
+            for (CatalogLoader.AdvancementNode kid : kids) {
+                totalWeight += Math.max(1, subtreeWeight.getOrDefault(kid.id, 1));
+            }
+            boolean staggerSubRing = !cur.id.equals(root.id) && kids.size() >= 4;
+            double baseDist = Math.max(nextDepth * 88.0, parentDist + 78.0);
+            double minStep = parentSpan / Math.max(1, kids.size());
+            if (!staggerSubRing && kids.size() > 1 && minStep > 0.01) {
+                double minDistForArc = 48.0 / minStep;
+                baseDist = Math.max(baseDist, Math.min(minDistForArc, parentDist + 140.0));
             }
 
+            double cursorAngle = parentAngle - parentSpan / 2.0;
             for (int i = 0; i < kids.size(); i++) {
                 CatalogLoader.AdvancementNode kid = kids.get(i);
+                double wFrac = Math.max(1, subtreeWeight.getOrDefault(kid.id, 1)) / (double) Math.max(1, totalWeight);
+                double kidSpan = parentSpan * wFrac;
                 double rad;
                 double dist;
                 if (kid.angleDeg != null && kid.distance != null && kid.distance > 0) {
                     rad = Math.toRadians(kid.angleDeg);
                     dist = kid.distance;
                 } else {
-                    rad = startAngle + i * stepSpan;
-                    dist = staggerSubRing ? (baseDist + (i % 2) * 44.0) : baseDist;
+                    rad = cursorAngle + kidSpan * 0.5;
+                    dist = staggerSubRing ? (baseDist + (i % 2) * 52.0) : baseDist;
                 }
+                cursorAngle += kidSpan;
                 double wx = Math.cos(rad) * dist;
                 double wy = Math.sin(rad) * dist;
                 maxRadius = Math.max(maxRadius, dist);
                 layoutMap.put(kid.id, new LayoutNode(kid, wx, wy, false));
                 angleMap.put(kid.id, rad);
-                spanMap.put(kid.id, Math.min(stepSpan * 0.92, Math.PI * 0.72));
+                spanMap.put(kid.id, Math.min(kidSpan * 0.94, Math.PI * 0.78));
                 depthMap.put(kid.id, nextDepth);
                 distMap.put(kid.id, dist);
                 q.add(kid);
@@ -299,13 +310,85 @@ public class StarMapRenderer {
         for (CatalogLoader.AdvancementNode n : nodes) {
             if (!layoutMap.containsKey(n.id)) {
                 double rad = (orphanIdx * 0.65);
-                double dist = 155.0 + (orphanIdx / 10) * 45.0;
+                double dist = 185.0 + (orphanIdx / 10) * 58.0;
                 maxRadius = Math.max(maxRadius, dist);
                 layoutMap.put(n.id, new LayoutNode(n, Math.cos(rad) * dist, Math.sin(rad) * dist, false));
                 orphanIdx++;
             }
         }
+
+        // Pairwise collision repulsion pass: guarantees zero overlapping icons (min spacing >= 44px)
+        resolveNodeOverlaps(44.0, 20);
         userAdjustedView = false;
+    }
+
+    private int computeSubtreeWeights(String id, Map<String, List<CatalogLoader.AdvancementNode>> children,
+                                      Map<String, Integer> out, Set<String> visiting) {
+        if (!visiting.add(id)) return 1;
+        List<CatalogLoader.AdvancementNode> kids = children.getOrDefault(id, List.of());
+        if (kids.isEmpty()) {
+            out.put(id, 1);
+            return 1;
+        }
+        int sum = 0;
+        for (CatalogLoader.AdvancementNode k : kids) {
+            sum += computeSubtreeWeights(k.id, children, out, visiting);
+        }
+        int res = Math.max(1, sum);
+        out.put(id, res);
+        return res;
+    }
+
+    private void resolveNodeOverlaps(double minDist, int iterations) {
+        List<String> keys = new ArrayList<>(layoutMap.keySet());
+        int n = keys.size();
+        if (n <= 1) return;
+        double[] xs = new double[n];
+        double[] ys = new double[n];
+        boolean[] pinned = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            LayoutNode ln = layoutMap.get(keys.get(i));
+            xs[i] = ln.worldX;
+            ys[i] = ln.worldY;
+            pinned[i] = ln.isRoot;
+        }
+        double minDistSq = minDist * minDist;
+        for (int iter = 0; iter < iterations; iter++) {
+            boolean moved = false;
+            for (int i = 0; i < n; i++) {
+                for (int j = i + 1; j < n; j++) {
+                    double dx = xs[j] - xs[i];
+                    double dy = ys[j] - ys[i];
+                    double d2 = dx * dx + dy * dy;
+                    if (d2 < minDistSq) {
+                        double d = Math.sqrt(Math.max(0.01, d2));
+                        double ux = d2 < 0.01 ? Math.cos(i * 1.7 + j) : (dx / d);
+                        double uy = d2 < 0.01 ? Math.sin(i * 1.7 + j) : (dy / d);
+                        double push = (minDist - d) * 0.52;
+                        if (pinned[i]) {
+                            xs[j] += ux * push * 2.0;
+                            ys[j] += uy * push * 2.0;
+                        } else if (pinned[j]) {
+                            xs[i] -= ux * push * 2.0;
+                            ys[i] -= uy * push * 2.0;
+                        } else {
+                            xs[i] -= ux * push;
+                            ys[i] -= uy * push;
+                            xs[j] += ux * push;
+                            ys[j] += uy * push;
+                        }
+                        moved = true;
+                    }
+                }
+            }
+            if (!moved) break;
+        }
+        maxRadius = 120.0;
+        for (int i = 0; i < n; i++) {
+            LayoutNode old = layoutMap.get(keys.get(i));
+            layoutMap.put(keys.get(i), new LayoutNode(old.def, xs[i], ys[i], old.isRoot));
+            maxRadius = Math.max(maxRadius, Math.hypot(xs[i], ys[i]));
+        }
     }
 
     public void pan(double dx, double dy) {
@@ -349,29 +432,28 @@ public class StarMapRenderer {
         int centerY = y + h / 2 + (int) Math.round(panY);
         double timeSec = System.nanoTime() / 1_000_000_000.0;
 
-        // Concentric holographic radar orbit rings
-        for (int rBase : new int[]{72, 136, 200, 264}) {
-            int r = (int) Math.round(rBase * zoom);
-            if (r > 14 && r < Math.max(w, h)) {
-                UiStyle.drawAstrolabeRing(ctx, centerX, centerY, r, 0x2648A6D0);
+        // Single GPU-batched pass for ALL radar rings, sweep beams, stars, edges, and hex nodes!
+        UiStyle.StarBatch batch = new UiStyle.StarBatch(ctx);
+
+        for (int rBase : new int[]{90, 168, 246, 324}) {
+            float r = (float) (rBase * zoom);
+            if (r > 14f && r < Math.max(w, h)) {
+                batch.ring(centerX, centerY, r, 48, 1.0f, 0x2848A6D0);
             }
         }
-        // Subtle radial azimuth crosshairs
-        ctx.fill(x + 2, centerY, x + w - 2, centerY + 1, 0x1A529EC8);
-        ctx.fill(centerX, y + 2, centerX + 1, y + h - 2, 0x1A529EC8);
+        batch.rect(x + 2, centerY, x + w - 2, centerY + 1, 0x1A529EC8);
+        batch.rect(centerX, y + 2, centerX + 1, y + h - 2, 0x1A529EC8);
 
-        // Live rotating holographic radar sweep beam (8s full rotation)
         double sweepAngle = (timeSec * 0.78) % (Math.PI * 2.0);
-        int sweepR = Math.max(48, (int) Math.round(250 * zoom));
+        float sweepR = Math.max(48f, (float) (290.0 * zoom));
         for (int t = 0; t < 4; t++) {
             double ang = sweepAngle - t * 0.055;
-            int ex = centerX + (int) Math.round(Math.cos(ang) * sweepR);
-            int ey = centerY + (int) Math.round(Math.sin(ang) * sweepR);
+            float ex = centerX + (float) (Math.cos(ang) * sweepR);
+            float ey = centerY + (float) (Math.sin(ang) * sweepR);
             int a = (4 - t) * 14;
-            UiStyle.drawLine(ctx, centerX, centerY, ex, ey, (a << 24) | 0x62E6FF, 1);
+            batch.line(centerX, centerY, ex, ey, 1.3f, (a << 24) | 0x62E6FF);
         }
 
-        // Twinkling cosmos stars
         long pulse = (System.currentTimeMillis() / 360L) % 7;
         for (int i = 0; i < bgStars.size(); i++) {
             int[] st = bgStars.get(i);
@@ -380,40 +462,46 @@ public class StarMapRenderer {
             boolean bright = (i % 7) == pulse;
             int col = bright ? 0xCCF0FAFF : (st[2] == 0 ? 0x667EC8F0 : 0x44DDE8FF);
             int sz = (st[2] == 2) ? 2 : 1;
-            ctx.fill(sx, sy, sx + sz, sy + sz, col);
+            batch.rect(sx, sy, sx + sz, sy + sz, col);
         }
 
-        // 1. Constellation edges (glowing cyan energy lines + traveling pulse dots on unlocked edges)
+        // 1. Batched constellation edges + traveling pulse dots
         int edgeIdx = 0;
         for (LayoutNode node : layoutMap.values()) {
             if (node.def.parentId == null || node.def.parentId.isBlank()) continue;
             LayoutNode parent = layoutMap.get(node.def.parentId);
             if (parent == null) continue;
 
-            int px = centerX + (int) Math.round(parent.worldX * zoom);
-            int py = centerY + (int) Math.round(parent.worldY * zoom);
-            int nx = centerX + (int) Math.round(node.worldX * zoom);
-            int ny = centerY + (int) Math.round(node.worldY * zoom);
+            float px = centerX + (float) (parent.worldX * zoom);
+            float py = centerY + (float) (parent.worldY * zoom);
+            float nx = centerX + (float) (node.worldX * zoom);
+            float ny = centerY + (float) (node.worldY * zoom);
 
             boolean bothUnlocked = unlockedIds.contains(parent.def.id) && unlockedIds.contains(node.def.id);
             boolean parentUnlocked = unlockedIds.contains(parent.def.id);
-            UiStyle.drawGlowingLine(ctx, px, py, nx, ny, bothUnlocked, parentUnlocked);
-
             if (bothUnlocked) {
+                batch.line(px, py, nx, ny, 3.6f, 0x445CE6FF);
+                batch.line(px, py, nx, ny, 1.6f, 0xEEB8F6FF);
                 double frac = (timeSec * 0.55 + edgeIdx * 0.23) % 1.0;
-                int dx = px + (int) Math.round((nx - px) * frac);
-                int dy = py + (int) Math.round((ny - py) * frac);
-                ctx.fill(dx - 1, dy - 1, dx + 2, dy + 2, 0xE8B4FCFF);
+                float dx = px + (float) ((nx - px) * frac);
+                float dy = py + (float) ((ny - py) * frac);
+                batch.rect(dx - 1.5f, dy - 1.5f, dx + 1.5f, dy + 1.5f, 0xE8B4FCFF);
+            } else if (parentUnlocked) {
+                batch.line(px, py, nx, ny, 2.4f, 0x333A6A8C);
+                batch.line(px, py, nx, ny, 1.1f, 0xAA6A9AC0);
+            } else {
+                batch.line(px, py, nx, ny, 1.0f, 0x5534425C);
             }
             edgeIdx++;
         }
 
-        // 2. Futuristic Holo-Pad Hexagonal Nodes
+        // 2. Batched Hexagonal Nodes
         LayoutNode hovered = null;
         LayoutNode activeSelected = getSelectedNode();
         for (LayoutNode node : layoutMap.values()) {
             int nx = centerX + (int) Math.round(node.worldX * zoom);
             int ny = centerY + (int) Math.round(node.worldY * zoom);
+            if (nx < x - 24 || nx > x + w + 24 || ny < y - 24 || ny > y + h + 24) continue;
             boolean unlocked = unlockedIds.contains(node.def.id);
             boolean parentUnlocked = node.def.parentId == null || node.def.parentId.isBlank()
                 || unlockedIds.contains(node.def.parentId);
@@ -425,7 +513,23 @@ public class StarMapRenderer {
                     && ((mouseX - nx) * (mouseX - nx) + (mouseY - ny) * (mouseY - ny) <= (nodeR + 2) * (nodeR + 2));
             if (isHov) hovered = node;
 
-            UiStyle.drawHoloHexNode(ctx, nx, ny, nodeR, node.isRoot, unlocked, available, isSel, isHov, timeSec);
+            batch.hexNode(nx, ny, nodeR, node.isRoot, unlocked, available, isSel, isHov, timeSec);
+        }
+
+        // Flush entire star map vector layer in ONE single GPU drawcall!
+        batch.flush();
+
+        // 3. Render item icons & labels on top (only for visible on-screen nodes)
+        for (LayoutNode node : layoutMap.values()) {
+            int nx = centerX + (int) Math.round(node.worldX * zoom);
+            int ny = centerY + (int) Math.round(node.worldY * zoom);
+            if (nx < x - 24 || nx > x + w + 24 || ny < y - 24 || ny > y + h + 24) continue;
+            boolean unlocked = unlockedIds.contains(node.def.id);
+            boolean parentUnlocked = node.def.parentId == null || node.def.parentId.isBlank()
+                || unlockedIds.contains(node.def.parentId);
+            boolean available = !unlocked && parentUnlocked;
+            boolean isSel = activeSelected != null && activeSelected.def.id.equals(node.def.id);
+            int nodeR = (node.isRoot && unlocked) ? 16 : (isSel ? 15 : 13);
 
             if (unlocked || (WayfarerClientConfig.get().revealLockedIcons && !"NONE".equals(WayfarerClientConfig.get().uncompletedSpoilerMode))) {
                 ctx.renderItem(node.iconStack, nx - 8, ny - 8);

@@ -69,6 +69,8 @@ public final class WayfarerClientConfig {
     public int packBaseMapLod = 3;
     /** Unified visual theme: VANILLA | SKYRIM | ELDEN_RING | STELLAR_BLADE */
     public String mapTheme = "VANILLA";
+    /** Worker threads for native offline base-map packer (0 = auto max CPU cores). */
+    public int packerThreads = 0;
     public boolean backgroundPrebakeEnabled = false;
     public boolean prebakeInWorldSave = true;
     public boolean unlockCinematicEnabled = true;

@@ -3,8 +3,10 @@ package dev.wayfareratlas.backend.diorama;
 import dev.diorama.Facing;
 import dev.diorama.MapSession;
 import dev.diorama.Projection;
+import dev.diorama.bake.BlockLight;
 import dev.diorama.bake.BlockLooks;
 import dev.diorama.bake.ChunkSource;
+import dev.diorama.bake.Mipmaps;
 import dev.diorama.bake.TileBaker;
 import dev.diorama.bake.TileImage;
 import dev.diorama.bake.TileKey;
@@ -15,22 +17,37 @@ import dev.diorama.data.SavedChunks;
 import dev.diorama.data.TileStore;
 import dev.diorama.render.MapLevel;
 import dev.wayfareratlas.api.MapBackend;
+import dev.wayfareratlas.config.WayfarerClientConfig;
 import dev.wayfareratlas.region.RegionGridIndex;
 import dev.wayfareratlas.region.RegionRegistry;
 import dev.wayfareratlas.util.MapPackLoader;
 import dev.wayfareratlas.util.SafeFiles;
+import java.io.BufferedOutputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.DeflaterOutputStream;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -38,32 +55,42 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Native Diorama-pipeline offline base-map packer + map-pack {@code prebake/} tile reader.
+ * High-speed multi-threaded native Diorama offline base-map packer + map-pack {@code prebake/} reader.
  *
- * <p>Replaces the old background silent pre-baker and custom overview baker:
- * <ul>
- *   <li><b>Offline Packer (Dev Tool, Singleplayer)</b>: streams 1 LOD 3 macro-tile ({@code 512x512}
- *       blocks = 64 LOD 0 tiles) at a time inside an isolated temp {@link TileStore} (NEVER touches
- *       the live {@link MapLevel} or GPU VRAM), bakes native Diorama LOD 0 -> native {@code shrinkChildren}
- *       to LOD 1..3, immediately discards LOD 0, and packs {@code prebake/<dim>/lod<N>/*.omt} into a
- *       standalone {@code .zip} in {@code config/wayfarer_atlas/packs/}.</li>
- *   <li><b>Runtime Reader (Singleplayer &amp; Multiplayer)</b>: reads {@code prebake/<dim>/lod<N>/<tu>_<tv>.omt}
- *       directly from any loaded map pack {@code .zip} or folder via {@link MapPackLoader}.</li>
- * </ul>
+ * <p>Three-stage pipeline:
+ * <ol>
+ *   <li><b>Stage 1 (Native LOD 0 → Diorama's own folder)</b>: bakes missing {@code LOD 0} tiles using
+ *       Diorama's native {@link TileBaker} + {@link TileSpots} across {@code N} worker threads and saves
+ *       them directly into Diorama's tile folder ({@code liveStore.folder()}) in bit-exact {@code OMT1}
+ *       format WITHOUT loading them into {@link MapLevel} or revealing fog. Existing {@code LOD 0} files
+ *       are skipped instantly (resumable).</li>
+ *   <li><b>Stage 2 (Multi-threaded Pyramid Downsample LOD 0 → 1 → 2 → 3)</b>: reads {@code LOD 0} from
+ *       Diorama's folder and downsamples all three base-map tiers ({@code LOD 1}, {@code LOD 2},
+ *       {@code LOD 3}) together in a single pass using Diorama's exact {@link Mipmaps#average} and
+ *       {@link BlockLight#overview}.</li>
+ *   <li><b>Stage 3 (Inject directly into Map Pack {@code .zip})</b>: merges {@code prebake/<dim>/lod1..3/*.omt}
+ *       directly into the active map pack {@code .zip} inside {@code config/wayfarer_atlas/packs/}
+ *       (or creates one if none exists).</li>
+ * </ol>
  */
 public final class NativePrebakePacker {
     private static final Logger LOGGER = LoggerFactory.getLogger("wayfarer-atlas");
 
+    private static final int OMT_MAGIC = 0x4F4D5431;
+    private static final int SPOTS_MAGIC = 0x53505431;
+    private static final int LIGHT_MAGIC = 0x4C495431;
+    private static final int IO_BUFFER = 1 << 16;
+
     private static final AtomicBoolean RUNNING = new AtomicBoolean(false);
     private static final AtomicBoolean CANCELLED = new AtomicBoolean(false);
     private static final AtomicBoolean PAUSED = new AtomicBoolean(false);
-    private static final AtomicInteger COMPLETED_MACROS = new AtomicInteger(0);
-    private static final AtomicInteger TOTAL_MACROS = new AtomicInteger(0);
-    private static volatile int activeMinLod = 3;
+    private static final AtomicInteger COMPLETED_WORK = new AtomicInteger(0);
+    private static final AtomicInteger TOTAL_WORK = new AtomicInteger(0);
+    private static final AtomicInteger SKIPPED_WORK = new AtomicInteger(0);
+    private static volatile int activeThreads = 1;
     private static volatile long startMs = 0L;
-    private static volatile String lastStatus = "就绪（仅导出至 packs/*.zip，不加载进当前地图）";
-    private static volatile String lastExportedZip = "";
-    private static volatile Thread workerThread;
+    private static volatile String lastStatus = "就绪（多线程原生烘焙 LOD 0 存原目录 → 采样 LOD 1~3 塞入地图包）";
+    private static volatile Thread coordinatorThread;
 
     // Tiny shared scratch TileStore used solely to decode single .omt byte payloads from map pack zips
     private static final Object DECODE_LOCK = new Object();
@@ -73,7 +100,16 @@ public final class NativePrebakePacker {
     private NativePrebakePacker() {}
 
     public static boolean isTempPackerStore(Path folder) {
-        return folder != null && folder.toString().contains(".packer_tmp");
+        return folder != null && (folder.toString().contains(".packer_tmp") || folder.toString().contains(".pack_decode_tmp"));
+    }
+
+    public static int effectiveThreadCount() {
+        int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
+        int cfgThreads = WayfarerClientConfig.get().packerThreads;
+        if (cfgThreads <= 0) {
+            return cores;
+        }
+        return Math.max(1, Math.min(cores, cfgThreads));
     }
 
     public static String safeDimKey(String dimension) {
@@ -115,7 +151,7 @@ public final class NativePrebakePacker {
         }
     }
 
-    /** Returns a human-readable list of prebaked LOD levels found in loaded map packs (e.g. "LOD 3, LOD 2"). */
+    /** Returns a human-readable list of prebaked LOD levels found in loaded map packs. */
     public static String availablePackLodsSummary(Path worldSaveDir, String dimension) {
         String safeDim = safeDimKey(dimension);
         List<String> found = new ArrayList<>();
@@ -125,21 +161,23 @@ public final class NativePrebakePacker {
                 found.add("LOD " + lod + "(" + entries.size() + ")");
             }
         }
-        return found.isEmpty() ? "未检测到预烘底图包" : String.join(" / ", found);
+        return found.isEmpty() ? "未检测到预烘底图" : String.join(" / ", found);
     }
 
     public static MapBackend.PrebakeStatus status() {
         Minecraft mc = Minecraft.getInstance();
         boolean sp = mc != null && mc.getSingleplayerServer() != null && mc.level != null;
         boolean running = RUNNING.get();
-        int done = COMPLETED_MACROS.get();
-        int total = TOTAL_MACROS.get();
+        int done = COMPLETED_WORK.get();
+        int total = TOTAL_WORK.get();
+        int skipped = SKIPPED_WORK.get();
         double rate = 0.0;
         long eta = -1L;
-        if (running && done > 0 && startMs > 0L) {
-            double elapsedSec = Math.max(0.1, (System.currentTimeMillis() - startMs) / 1000.0);
-            rate = done / elapsedSec;
-            if (rate > 0.001 && total > done) {
+        if (running && startMs > 0L) {
+            int fresh = Math.max(0, done - skipped);
+            double elapsedSec = Math.max(0.25, (System.currentTimeMillis() - startMs) / 1000.0);
+            rate = fresh / elapsedSec;
+            if (rate > 0.05 && total > done) {
                 eta = Math.round((total - done) / rate);
             }
         }
@@ -148,12 +186,13 @@ public final class NativePrebakePacker {
             text = "离线打包仅单人存档可用（联机直接读取地图包）";
         }
         return new MapBackend.PrebakeStatus(
-            sp, running, PAUSED.get(), activeMinLod,
-            done, total, 0, rate, eta, 1, text
+            sp, running, PAUSED.get(), 3,
+            done, total, skipped, rate, eta,
+            running ? activeThreads : effectiveThreadCount(), text
         );
     }
 
-    public static boolean startOfflinePack(int minLod, String singleRegionIdOrNull) {
+    public static boolean startOfflinePack(int ignoredMinLod, String singleRegionIdOrNull) {
         if (RUNNING.get()) {
             return false;
         }
@@ -163,12 +202,13 @@ public final class NativePrebakePacker {
             return false;
         }
         MapSession session = MapSession.get();
-        if (session == null || session.map() == null) {
-            lastStatus = "请先进入世界加载 Diorama 会话";
+        if (session == null || session.map() == null || session.map().savedMap() == null) {
+            lastStatus = "请先进入世界加载 Diorama 地图会话";
             return false;
         }
         ClientLevel level = mc.level;
         MapLevel map = session.map();
+        TileStore liveStore = map.savedMap();
         String dim = level.dimension().location().toString();
         RegionGridIndex index = RegionRegistry.indexFor(dim);
         if (index.isEmpty()) {
@@ -176,7 +216,6 @@ public final class NativePrebakePacker {
             return false;
         }
 
-        // Collect strictly scoped LOD 3 macro-tiles covering target region(s)
         Set<TileKey> macroLod3 = new LinkedHashSet<>();
         int minY = map.minY();
         int maxY = map.maxY();
@@ -197,24 +236,26 @@ public final class NativePrebakePacker {
             return false;
         }
 
-        int clampedMinLod = Math.max(1, Math.min(3, minLod));
-        activeMinLod = clampedMinLod;
+        int threads = effectiveThreadCount();
+        activeThreads = threads;
         RUNNING.set(true);
         CANCELLED.set(false);
         PAUSED.set(false);
-        COMPLETED_MACROS.set(0);
-        TOTAL_MACROS.set(macroLod3.size());
+        COMPLETED_WORK.set(0);
+        SKIPPED_WORK.set(0);
+        TOTAL_WORK.set(macroLod3.size() * 64);
         startMs = System.currentTimeMillis();
         String scopeLabel = (singleRegionIdOrNull == null || singleRegionIdOrNull.isBlank()) ? "全区域" : singleRegionIdOrNull;
-        lastStatus = "开始原生管线离线打包 [" + scopeLabel + "] LOD " + clampedMinLod + "~3 ...";
+        lastStatus = "阶段 1/3: 多线程渲染 LOD 0 到原目录 [" + scopeLabel + "] (" + threads + " 线程)…";
 
         List<TileKey> workList = new ArrayList<>(macroLod3);
-
-        Thread t = new Thread(() -> runOfflinePackJob(level, map, dim, clampedMinLod, scopeLabel, workList),
-            "wayfarer-native-packer");
+        Thread t = new Thread(
+            () -> runPipeline(level, map, liveStore, dim, scopeLabel, workList, threads),
+            "wayfarer-native-packer-coord"
+        );
         t.setDaemon(true);
-        t.setPriority(Thread.NORM_PRIORITY - 1);
-        workerThread = t;
+        t.setPriority(Thread.NORM_PRIORITY);
+        coordinatorThread = t;
         t.start();
         return true;
     }
@@ -230,124 +271,183 @@ public final class NativePrebakePacker {
         PAUSED.set(false);
     }
 
-    private static void runOfflinePackJob(
+    private static void runPipeline(
         ClientLevel level,
         MapLevel map,
+        TileStore liveStore,
         String dim,
-        int minLod,
         String scopeLabel,
-        List<TileKey> macroLod3List
+        List<TileKey> macroLod3List,
+        int threads
     ) {
         String safeDim = safeDimKey(dim);
+        Path liveFolder = liveStore.folder();
         Path tmpRoot = MapPackLoader.globalRoot().resolve(".packer_tmp").resolve(safeDim);
         Path exportDir = tmpRoot.resolve("export");
-        Path macroDir = tmpRoot.resolve("macro");
         SavedChunks savedChunks = null;
+        ExecutorService pool = null;
+
         try {
             deleteDirQuietly(tmpRoot);
-            Files.createDirectories(tmpRoot);
-            Files.createDirectories(exportDir);
+            Files.createDirectories(liveFolder);
+            Files.createDirectories(exportDir.resolve("lod1"));
+            Files.createDirectories(exportDir.resolve("lod2"));
+            Files.createDirectories(exportDir.resolve("lod3"));
 
             savedChunks = SavedChunks.open(level, map.roofless());
             if (savedChunks == null) {
                 lastStatus = "无法打开当前存档的区块数据 (.mca)";
                 return;
             }
-            SavedChunkSource chunkSource = new SavedChunkSource(map.world(), savedChunks, null);
-            Facing facing = Projection.facing();
-            ChunkSource turned = new TurnedSource(chunkSource, facing);
 
-            int exportedFiles = 0;
-            for (TileKey lod3Key : macroLod3List) {
-                if (CANCELLED.get()) {
-                    lastStatus = "已取消打包";
-                    return;
+            // Build Stage 1 LOD 0 task queue (skipping any LOD 0 already present in Diorama's folder!)
+            ConcurrentLinkedQueue<TileKey> lod0Queue = new ConcurrentLinkedQueue<>();
+            int totalLod0 = 0;
+            int alreadyExists = 0;
+            for (TileKey macro : macroLod3List) {
+                int bu0 = macro.tileU() << 3;
+                int bv0 = macro.tileV() << 3;
+                for (int du = 0; du < 8; du++) {
+                    for (int dv = 0; dv < 8; dv++) {
+                        totalLod0++;
+                        TileKey k0 = new TileKey(TileKey.SURFACE, bu0 + du, bv0 + dv, 0);
+                        Path existing = liveFolder.resolve(k0.tileU() + "_" + k0.tileV() + ".omt");
+                        if (Files.isRegularFile(existing)) {
+                            alreadyExists++;
+                        } else {
+                            lod0Queue.add(k0);
+                        }
+                    }
                 }
-                while (PAUSED.get() && !CANCELLED.get()) {
-                    Thread.sleep(200L);
-                }
-                BlockLooks looks = BlockLooks.get();
-                if (looks == null) {
-                    Thread.sleep(500L);
-                    looks = BlockLooks.get();
-                    if (looks == null) continue;
-                }
+            }
 
-                // 1. Open a tiny isolated TileStore for this single LOD 3 macro-tile (512x512 blocks = 64 LOD 0 tiles)
-                deleteDirQuietly(macroDir);
-                Files.createDirectories(macroDir);
-                TileStore macroStore = new TileStore(macroDir);
-                try {
-                    int baseU0 = lod3Key.tileU() << 3;
-                    int baseV0 = lod3Key.tileV() << 3;
-                    for (int du = 0; du < 8; du++) {
-                        for (int dv = 0; dv < 8; dv++) {
+            TOTAL_WORK.set(totalLod0);
+            SKIPPED_WORK.set(alreadyExists);
+            COMPLETED_WORK.set(alreadyExists);
+
+            AtomicInteger workerId = new AtomicInteger();
+            pool = Executors.newFixedThreadPool(threads, r -> {
+                Thread wt = new Thread(r, "wayfarer-packer-" + workerId.incrementAndGet());
+                wt.setDaemon(true);
+                wt.setPriority(Thread.NORM_PRIORITY);
+                return wt;
+            });
+
+            // ==================== STAGE 1: Multi-threaded Native LOD 0 -> Diorama Folder ====================
+            if (!lod0Queue.isEmpty()) {
+                final SavedChunks scRef = savedChunks;
+                final Facing facing = Projection.facing();
+                final int totalRef = totalLod0;
+                List<java.util.concurrent.Future<?>> futures = new ArrayList<>(threads);
+                for (int w = 0; w < threads; w++) {
+                    futures.add(pool.submit(() -> {
+                        SavedChunkSource chunkSource = new SavedChunkSource(map.world(), scRef, null);
+                        ChunkSource turned = new TurnedSource(chunkSource, facing);
+                        while (!CANCELLED.get()) {
+                            while (PAUSED.get() && !CANCELLED.get()) {
+                                try { Thread.sleep(150L); } catch (InterruptedException e) { return; }
+                            }
                             if (CANCELLED.get()) break;
-                            TileKey k0 = new TileKey(TileKey.SURFACE, baseU0 + du, baseV0 + dv, 0);
+                            TileKey k0 = lod0Queue.poll();
+                            if (k0 == null) break;
+
+                            BlockLooks looks = BlockLooks.get();
+                            if (looks == null) {
+                                lod0Queue.add(k0);
+                                try { Thread.sleep(250L); } catch (InterruptedException e) { return; }
+                                continue;
+                            }
                             try {
                                 TileImage img = TileBaker.bake(k0, turned, looks, null, map.fogOfWar(), null, null, null, null);
-                                if (img != null && !img.failed() && img.isFull()) {
-                                    int[] spots = TileSpots.pick(img, turned, looks, map.fogOfWar(), null);
-                                    macroStore.baked(img.withSpots(spots));
+                                if (img != null && !img.failed() && img.isFull() && img.mips() != null && img.mips().length > 0) {
+                                    int[] pixels = img.mips()[0];
+                                    if (!nothingKnown(pixels)) {
+                                        int[] spots = TileSpots.pick(img, turned, looks, map.fogOfWar(), null);
+                                        Path outFile = liveFolder.resolve(k0.tileU() + "_" + k0.tileV() + ".omt");
+                                        writeOmtFile(outFile, pixels, spots, img.blockLight());
+                                    }
                                 }
                             } catch (BlockLooks.StatesRenumbered ignored) {
                             } catch (Throwable ignored) {
                             }
-                        }
-                    }
-                } finally {
-                    // 2. Native Diorama close() flushes LOD 0 AND natively builds lod1 -> lod2 -> lod3 overviews!
-                    try { macroStore.close(); } catch (Throwable ignored) {}
-                }
-
-                if (CANCELLED.get()) {
-                    deleteDirQuietly(macroDir);
-                    lastStatus = "已取消打包";
-                    return;
-                }
-
-                // 3. Copy ONLY requested LODs (minLod..3) to export staging folder
-                for (int lod = minLod; lod <= 3; lod++) {
-                    int shift = 3 - lod;
-                    int bu = lod3Key.tileU() << shift;
-                    int bv = lod3Key.tileV() << shift;
-                    int side = 1 << shift;
-                    Path srcDir = macroDir.resolve("lod" + lod);
-                    if (!Files.isDirectory(srcDir)) continue;
-                    Path dstDir = exportDir.resolve("lod" + lod);
-                    Files.createDirectories(dstDir);
-                    for (int du = 0; du < side; du++) {
-                        for (int dv = 0; dv < side; dv++) {
-                            String fname = (bu + du) + "_" + (bv + dv) + ".omt";
-                            Path srcFile = srcDir.resolve(fname);
-                            if (Files.isRegularFile(srcFile)) {
-                                Files.copy(srcFile, dstDir.resolve(fname), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                                exportedFiles++;
+                            int done = COMPLETED_WORK.incrementAndGet();
+                            if ((done & 7) == 0 || done == totalRef) {
+                                lastStatus = String.format(
+                                    Locale.ROOT, "阶段 1/3 渲染 LOD 0: %d/%d (跳过 %d)",
+                                    done, totalRef, SKIPPED_WORK.get()
+                                );
                             }
                         }
-                    }
+                    }));
                 }
-
-                // 4. Immediately purge temp LOD 0..3 macro folder to keep disk & RAM minimal
-                deleteDirQuietly(macroDir);
-
-                int done = COMPLETED_MACROS.incrementAndGet();
-                lastStatus = String.format(Locale.ROOT, "原生烘焙中: %d/%d 宏区 (%d 张底图)", done, macroLod3List.size(), exportedFiles);
+                for (java.util.concurrent.Future<?> f : futures) {
+                    f.get();
+                }
             }
 
-            // 5. Pack exportDir into a standalone map pack zip inside config/wayfarer_atlas/packs/
+            if (CANCELLED.get()) {
+                lastStatus = "已取消（已渲染的 LOD 0 保留在原目录，下次自动续烘）";
+                return;
+            }
+
+            // ==================== STAGE 2: Multi-threaded Downsample LOD 0 -> 1 -> 2 -> 3 ====================
+            TOTAL_WORK.set(macroLod3List.size());
+            SKIPPED_WORK.set(0);
+            COMPLETED_WORK.set(0);
+            startMs = System.currentTimeMillis();
+            lastStatus = "阶段 2/3: 多线程向下采样 LOD 1 + LOD 2 + LOD 3…";
+
+            ConcurrentLinkedQueue<TileKey> macroQueue = new ConcurrentLinkedQueue<>(macroLod3List);
+            AtomicInteger exportedCount = new AtomicInteger(0);
+            List<java.util.concurrent.Future<?>> downFutures = new ArrayList<>(threads);
+            for (int w = 0; w < threads; w++) {
+                downFutures.add(pool.submit(() -> {
+                    while (!CANCELLED.get()) {
+                        while (PAUSED.get() && !CANCELLED.get()) {
+                            try { Thread.sleep(150L); } catch (InterruptedException e) { return; }
+                        }
+                        if (CANCELLED.get()) break;
+                        TileKey lod3Key = macroQueue.poll();
+                        if (lod3Key == null) break;
+
+                        try {
+                            int count = downsampleMacroAllLods(liveStore, lod3Key, exportDir);
+                            exportedCount.addAndGet(count);
+                        } catch (Throwable t) {
+                            LOGGER.debug("[Wayfarer Atlas] Downsample failed for {}: {}", lod3Key, t.toString());
+                        }
+                        int done = COMPLETED_WORK.incrementAndGet();
+                        lastStatus = String.format(
+                            Locale.ROOT, "阶段 2/3 采样 LOD 1~3: %d/%d 宏区 (%d 张)",
+                            done, macroLod3List.size(), exportedCount.get()
+                        );
+                    }
+                }));
+            }
+            for (java.util.concurrent.Future<?> f : downFutures) {
+                f.get();
+            }
+
+            if (CANCELLED.get()) {
+                lastStatus = "已取消打包（LOD 0 已保存在原目录）";
+                return;
+            }
+
+            // ==================== STAGE 3: Inject Directly Into Active Map Pack .zip ====================
+            lastStatus = "阶段 3/3: 正在将 LOD 1~3 写入地图包 .zip…";
             MapPackLoader.ensurePacksDirectory();
-            String safeScope = scopeLabel.replaceAll("[^a-zA-Z0-9._-]", "_");
-            String zipName = "prebaked-" + safeDim + "-" + safeScope + "-lod" + minLod + "-3.zip";
-            Path outZip = MapPackLoader.globalPacksDir().resolve(zipName);
-            packExportZip(exportDir, outZip, safeDim, minLod, exportedFiles);
-            lastExportedZip = zipName;
-            lastStatus = "已打包: " + zipName + " (" + exportedFiles + " 张瓦片)";
-            LOGGER.info("[Wayfarer Atlas] Exported native prebaked base map pack: {} ({} tiles)", outZip, exportedFiles);
+            Path targetZip = resolveTargetMapPackZip(safeDim);
+            int written = injectIntoMapPackZip(exportDir, targetZip, safeDim, exportedCount.get());
+            lastStatus = "完成！已将 " + written + " 张 LOD 1~3 底图塞入 " + targetZip.getFileName();
+            LOGGER.info("[Wayfarer Atlas] Injected {} native LOD 1~3 base tiles into map pack: {}", written, targetZip);
         } catch (Throwable t) {
             lastStatus = "打包失败: " + t.getMessage();
             LOGGER.warn("[Wayfarer Atlas] Native offline packer failed", t);
         } finally {
+            if (pool != null) {
+                pool.shutdownNow();
+                try { pool.awaitTermination(3, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+            }
             if (savedChunks != null) {
                 try { savedChunks.close(); } catch (Throwable ignored) {}
             }
@@ -357,34 +457,232 @@ public final class NativePrebakePacker {
         }
     }
 
-    private static void packExportZip(Path exportDir, Path outZip, String safeDim, int minLod, int tileCount) throws IOException {
-        Path tmpZip = outZip.resolveSibling(outZip.getFileName().toString() + ".tmp");
-        try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(tmpZip))) {
-            String meta = "{\n"
-                + "  \"schemaVersion\": 1,\n"
-                + "  \"packId\": \"prebaked_" + safeDim + "_lod" + minLod + "_3\",\n"
-                + "  \"name\": \"Prebaked Base Map (" + safeDim + " LOD " + minLod + "-3)\",\n"
-                + "  \"version\": \"1.7.0\",\n"
-                + "  \"description\": \"Native Diorama prebaked base tiles (" + tileCount + " tiles).\"\n"
-                + "}\n";
-            zos.putNextEntry(new ZipEntry("pack.json"));
-            zos.write(meta.getBytes(StandardCharsets.UTF_8));
-            zos.closeEntry();
+    /**
+     * Downsamples one {@code LOD 3} macro-tile from Diorama's saved {@code LOD 0} tiles into
+     * {@code LOD 1} (up to 16), {@code LOD 2} (up to 4), and {@code LOD 3} (1) in memory and writes
+     * all three tiers to {@code exportDir/lod1..3/}.
+     */
+    private static int downsampleMacroAllLods(TileStore liveStore, TileKey lod3Key, Path exportDir) throws IOException {
+        int written = 0;
+        int bu0 = lod3Key.tileU() << 3;
+        int bv0 = lod3Key.tileV() << 3;
+        int bu1 = lod3Key.tileU() << 2;
+        int bv1 = lod3Key.tileV() << 2;
+        int bu2 = lod3Key.tileU() << 1;
+        int bv2 = lod3Key.tileV() << 1;
 
-            for (int lod = minLod; lod <= 3; lod++) {
-                Path lodDir = exportDir.resolve("lod" + lod);
-                if (!Files.isDirectory(lodDir)) continue;
-                try (java.util.stream.Stream<Path> s = Files.list(lodDir)) {
-                    for (Path f : s.filter(Files::isRegularFile).toList()) {
-                        String entryName = "prebake/" + safeDim + "/lod" + lod + "/" + f.getFileName().toString();
-                        zos.putNextEntry(new ZipEntry(entryName));
-                        Files.copy(f, zos);
-                        zos.closeEntry();
+        TileStore.Saved[][] lod1Grid = new TileStore.Saved[4][4];
+        for (int u1 = 0; u1 < 4; u1++) {
+            for (int v1 = 0; v1 < 4; v1++) {
+                TileStore.Saved[] kids = new TileStore.Saved[4];
+                for (int dy = 0; dy < 2; dy++) {
+                    for (int dx = 0; dx < 2; dx++) {
+                        TileKey k0 = new TileKey(TileKey.SURFACE, bu0 + u1 * 2 + dx, bv0 + v1 * 2 + dy, 0);
+                        kids[dy * 2 + dx] = liveStore.readSaved(k0);
+                    }
+                }
+                TileStore.Saved s1 = shrinkQuad(kids);
+                if (s1 != null) {
+                    lod1Grid[u1][v1] = s1;
+                    Path f1 = exportDir.resolve("lod1").resolve((bu1 + u1) + "_" + (bv1 + v1) + ".omt");
+                    writeOmtFile(f1, s1.pixels(), null, s1.blockLight());
+                    written++;
+                }
+            }
+        }
+
+        TileStore.Saved[][] lod2Grid = new TileStore.Saved[2][2];
+        for (int u2 = 0; u2 < 2; u2++) {
+            for (int v2 = 0; v2 < 2; v2++) {
+                TileStore.Saved[] kids = new TileStore.Saved[4];
+                for (int dy = 0; dy < 2; dy++) {
+                    for (int dx = 0; dx < 2; dx++) {
+                        kids[dy * 2 + dx] = lod1Grid[u2 * 2 + dx][v2 * 2 + dy];
+                    }
+                }
+                TileStore.Saved s2 = shrinkQuad(kids);
+                if (s2 != null) {
+                    lod2Grid[u2][v2] = s2;
+                    Path f2 = exportDir.resolve("lod2").resolve((bu2 + u2) + "_" + (bv2 + v2) + ".omt");
+                    writeOmtFile(f2, s2.pixels(), null, s2.blockLight());
+                    written++;
+                }
+            }
+        }
+
+        TileStore.Saved[] lod3Kids = new TileStore.Saved[] {
+            lod2Grid[0][0], lod2Grid[1][0], lod2Grid[0][1], lod2Grid[1][1]
+        };
+        TileStore.Saved s3 = shrinkQuad(lod3Kids);
+        if (s3 != null) {
+            Path f3 = exportDir.resolve("lod3").resolve(lod3Key.tileU() + "_" + lod3Key.tileV() + ".omt");
+            writeOmtFile(f3, s3.pixels(), null, s3.blockLight());
+            written++;
+        }
+        return written;
+    }
+
+    /** Exact Diorama 2x2 quad downsampler matching {@code TileStore.shrinkChildren}. */
+    private static TileStore.Saved shrinkQuad(TileStore.Saved[] kids) {
+        int size = Projection.TILE_PIXELS;
+        int half = size / 2;
+        int[] out = null;
+        byte[][] childLight = new byte[4][];
+        int[][] childPixels = new int[4][];
+        for (int dy = 0; dy < 2; dy++) {
+            for (int dx = 0; dx < 2; dx++) {
+                TileStore.Saved saved = kids[dy * 2 + dx];
+                if (saved == null || saved.pixels() == null) {
+                    continue;
+                }
+                int[] c = saved.pixels();
+                childPixels[dy * 2 + dx] = c;
+                childLight[dy * 2 + dx] = saved.blockLight();
+                if (out == null) {
+                    out = new int[size * size];
+                }
+                for (int y = 0; y < half; y++) {
+                    int row = (2 * y) * size;
+                    for (int x = 0; x < half; x++) {
+                        int i = row + 2 * x;
+                        out[(dy * half + y) * size + dx * half + x] =
+                            Mipmaps.average(c[i], c[i + 1], c[i + size], c[i + size + 1]);
                     }
                 }
             }
         }
-        SafeFiles.atomicMove(tmpZip, outZip);
+        return out == null ? null : new TileStore.Saved(out, BlockLight.overview(childLight, childPixels), null);
+    }
+
+    private static boolean nothingKnown(int[] pixels) {
+        if (pixels == null) return true;
+        for (int p : pixels) {
+            if ((p >>> 24) != 0) return false;
+        }
+        return true;
+    }
+
+    /** Bit-exact Diorama {@code OMT1} tile writer (atomic replace). */
+    private static void writeOmtFile(Path target, int[] pixels, int[] spots, byte[] blockLight) throws IOException {
+        Files.createDirectories(target.getParent());
+        Path tmp = target.resolveSibling(target.getFileName().toString() + ".tmp");
+        ByteBuffer buf = ByteBuffer.allocate(IO_BUFFER).order(ByteOrder.LITTLE_ENDIAN);
+        try (OutputStream raw = Files.newOutputStream(tmp);
+             DataOutputStream data = new DataOutputStream(new BufferedOutputStream(raw, IO_BUFFER))) {
+            data.writeInt(OMT_MAGIC);
+            data.writeInt(Projection.TILE_PIXELS);
+            try (OutputStream deflate = new DeflaterOutputStream(data)) {
+                writeInts(deflate, buf, pixels);
+                if (spots != null) {
+                    writeInts(deflate, buf, new int[] {SPOTS_MAGIC});
+                    writeInts(deflate, buf, spots);
+                }
+                if (blockLight != null) {
+                    writeInts(deflate, buf, new int[] {LIGHT_MAGIC});
+                    deflate.write(blockLight);
+                }
+            }
+        }
+        SafeFiles.atomicMove(tmp, target);
+    }
+
+    private static void writeInts(OutputStream out, ByteBuffer buffer, int[] ints) throws IOException {
+        int perWrite = buffer.capacity() / 4;
+        for (int at = 0; at < ints.length; at += perWrite) {
+            int n = Math.min(perWrite, ints.length - at);
+            buffer.clear();
+            buffer.asIntBuffer().put(ints, at, n);
+            out.write(buffer.array(), 0, n * 4);
+        }
+    }
+
+    /** Finds an existing map pack zip in {@code packs/} to inject into, or creates a fallback path. */
+    private static Path resolveTargetMapPackZip(String safeDim) {
+        Path packsDir = MapPackLoader.globalPacksDir();
+        if (Files.isDirectory(packsDir)) {
+            try (java.util.stream.Stream<Path> s = Files.list(packsDir)) {
+                List<Path> zips = s.filter(Files::isRegularFile)
+                    .filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".zip"))
+                    .sorted()
+                    .toList();
+                // Prefer an existing main map pack zip (containing regions/ or pack.json)
+                for (Path z : zips) {
+                    if (!z.getFileName().toString().startsWith("prebaked-")) {
+                        return z;
+                    }
+                }
+                if (!zips.isEmpty()) {
+                    return zips.get(0);
+                }
+            } catch (IOException ignored) {
+            }
+        }
+        return packsDir.resolve("wayfarer-prebaked-" + safeDim + ".zip");
+    }
+
+    /**
+     * Injects {@code prebake/<safeDim>/lod1..3/*.omt} directly into {@code targetZip}, preserving
+     * all existing entries in the map pack while replacing any outdated entries for the same tiles.
+     */
+    private static int injectIntoMapPackZip(Path exportDir, Path targetZip, String safeDim, int tileHint) throws IOException {
+        Map<String, Path> newEntries = new HashMap<>();
+        for (int lod = 1; lod <= 3; lod++) {
+            Path lodDir = exportDir.resolve("lod" + lod);
+            if (!Files.isDirectory(lodDir)) continue;
+            try (java.util.stream.Stream<Path> s = Files.list(lodDir)) {
+                for (Path f : s.filter(Files::isRegularFile).toList()) {
+                    String entryName = "prebake/" + safeDim + "/lod" + lod + "/" + f.getFileName().toString();
+                    newEntries.put(entryName, f);
+                }
+            }
+        }
+
+        Path tmpZip = targetZip.resolveSibling(targetZip.getFileName().toString() + ".tmp");
+        boolean existed = Files.isRegularFile(targetZip);
+        try (ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(Files.newOutputStream(tmpZip)))) {
+            if (existed) {
+                try (ZipFile oldZip = new ZipFile(targetZip.toFile())) {
+                    Enumeration<? extends ZipEntry> en = oldZip.entries();
+                    byte[] copyBuf = new byte[16384];
+                    while (en.hasMoreElements()) {
+                        ZipEntry oldEntry = en.nextElement();
+                        String name = oldEntry.getName().replace('\\', '/');
+                        if (newEntries.containsKey(name)) {
+                            continue; // Replaced by freshly baked tile
+                        }
+                        ZipEntry copy = new ZipEntry(name);
+                        zos.putNextEntry(copy);
+                        if (!oldEntry.isDirectory()) {
+                            try (InputStream in = oldZip.getInputStream(oldEntry)) {
+                                int n;
+                                while ((n = in.read(copyBuf)) > 0) {
+                                    zos.write(copyBuf, 0, n);
+                                }
+                            }
+                        }
+                        zos.closeEntry();
+                    }
+                }
+            } else {
+                String meta = "{\n"
+                    + "  \"schemaVersion\": 1,\n"
+                    + "  \"packId\": \"wayfarer_prebaked_" + safeDim + "\",\n"
+                    + "  \"name\": \"Wayfarer Prebaked Base Map (" + safeDim + " LOD 1-3)\",\n"
+                    + "  \"version\": \"1.7.1\"\n"
+                    + "}\n";
+                zos.putNextEntry(new ZipEntry("pack.json"));
+                zos.write(meta.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                zos.closeEntry();
+            }
+
+            for (Map.Entry<String, Path> e : newEntries.entrySet()) {
+                zos.putNextEntry(new ZipEntry(e.getKey()));
+                Files.copy(e.getValue(), zos);
+                zos.closeEntry();
+            }
+        }
+        SafeFiles.atomicMove(tmpZip, targetZip);
+        return newEntries.size();
     }
 
     private static void deleteDirQuietly(Path dir) {

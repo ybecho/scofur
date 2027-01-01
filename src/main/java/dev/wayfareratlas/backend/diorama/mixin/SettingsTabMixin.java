@@ -83,7 +83,7 @@ public abstract class SettingsTabMixin {
             WayfarerClientConfig.save();
         });
 
-        // --- Quick sliders ---
+        // --- Quick radius slider ---
         int radiusCount = WayfarerClientConfig.MAX_RADIUS_CHUNKS - WayfarerClientConfig.MIN_RADIUS_CHUNKS + 1;
         this.slider(
             "explore_radius",
@@ -98,28 +98,6 @@ public abstract class SettingsTabMixin {
                 return Component.literal(chunks + " 区块 (" + (chunks * 16) + "格)");
             }
         );
-
-        int lodCount = WayfarerClientConfig.MAX_PINNED_LOD - WayfarerClientConfig.MIN_PINNED_LOD + 1;
-        this.slider(
-            "explore_pinned_lod",
-            WayfarerClientConfig.MAX_PINNED_LOD - cfg.pinnedMinLod,
-            lodCount,
-            i -> {
-                cfg.pinnedMinLod = WayfarerClientConfig.MAX_PINNED_LOD - i;
-                HardwareProfiler.enforceSafety(cfg);
-                WayfarerClientConfig.save();
-                this.der$refreshStatusText();
-                this.der$applyCacheSettingsNow();
-            },
-            i -> Component.literal("LOD " + (WayfarerClientConfig.MAX_PINNED_LOD - i) + "~11")
-        );
-        this.lastTwoSideBySide();
-
-        // Compact live VRAM/Dev summary line
-        this.der$vramStatusLine = new StringWidget(Component.empty(), font);
-        this.wide.add(this.der$vramStatusLine);
-        this.headings.add(this.der$vramStatusLine);
-        this.der$refreshStatusText();
 
         // --- Clean 3-Category Secondary Sub-Menus ---
         this.heading("explore_section_submenus");

@@ -85,7 +85,6 @@ public class WayfarerConfigScreen extends Screen {
     // Dev & HD-pin tab state
     private int selectedRegionIdx = 0;
     private int selectedHdRegionIdx = 0;
-    private int packExportMinLod = 3; // 3 = 仅LOD3, 2 = LOD2~3, 1 = LOD1~3
     private boolean packSingleRegionOnly = false;
     private boolean confirmSoftReset = false;
     private String statusBanner = "";
@@ -784,6 +783,20 @@ public class WayfarerConfigScreen extends Screen {
         ));
 
         this.rows.add(new HeaderRow("原生管线离线底图打包器 (单人)"));
+        int maxCores = Math.max(1, Runtime.getRuntime().availableProcessors());
+        this.rows.add(new SliderRow(
+            "打包并发线程",
+            "控制原生烘焙 LOD 0 与向下采样 LOD 1~3 的并发线程数（默认吃满 CPU 核心以最快速度处理）。",
+            1,
+            maxCores,
+            1,
+            () -> cfg.packerThreads <= 0 ? maxCores : Mth.clamp(cfg.packerThreads, 1, maxCores),
+            v -> {
+                cfg.packerThreads = v;
+                WayfarerClientConfig.save();
+            },
+            v -> v + " / " + maxCores + " 线程"
+        ));
         this.rows.add(new CycleRow(
             "打包范围",
             "限定为 regions/*.json 内的全部区域，或仅下方选中的单个测试区域。",
@@ -792,21 +805,9 @@ public class WayfarerConfigScreen extends Screen {
             () -> this.packSingleRegionOnly = !this.packSingleRegionOnly,
             () -> !MapBackendRegistry.active().batchPrebakeStatus().running()
         ));
-        this.rows.add(new CycleRow(
-            "导出底图层级",
-            "使用 Diorama 原生渲染管线流式烘焙并自动降采样，不加载进当前地图，直接打包成独立 .zip 到 config/wayfarer_atlas/packs/。",
-            () -> switch (this.packExportMinLod) {
-                case 1 -> "LOD 1 ~ 3 (最精细)";
-                case 2 -> "LOD 2 ~ 3 (平衡)";
-                default -> "仅 LOD 3 (最轻量)";
-            },
-            () -> this.packExportMinLod = this.packExportMinLod >= 3 ? 1 : this.packExportMinLod + 1,
-            () -> this.packExportMinLod = this.packExportMinLod <= 1 ? 3 : this.packExportMinLod - 1,
-            () -> !MapBackendRegistry.active().batchPrebakeStatus().running()
-        ));
         this.rows.add(new DualActionRow(
-            "离线打包控制",
-            "逐个 LOD 3 宏区流式渲染并立即释放 LOD 0 临时文件，绝不污染当前地图或爆显存。",
+            "离线烘焙并塞入地图包",
+            "阶段1：多线程原生烘焙 LOD 0 存入原模组文件夹（不加载进地图，已有自动跳过）；阶段2：顺手向下采样出 LOD 1+2+3；阶段3：直接塞入当前地图包 .zip。",
             "开始 / 暂停",
             0x2C966E,
             () -> {
@@ -821,9 +822,9 @@ public class WayfarerConfigScreen extends Screen {
                     String singleId = (this.packSingleRegionOnly && !regions.isEmpty())
                         ? regions.get(this.selectedRegionIdx).definition().id
                         : null;
-                    boolean ok = MapBackendRegistry.active().startOfflineBasePack(this.packExportMinLod, singleId);
+                    boolean ok = MapBackendRegistry.active().startOfflineBasePack(1, singleId);
                     this.statusBanner = ok
-                        ? "已启动原生离线打包 (LOD " + this.packExportMinLod + "~3)"
+                        ? "已启动多线程原生打包（LOD 0 存原目录 → LOD 1~3 塞入地图包）"
                         : "启动失败，请确认在单人存档且已加载区域 JSON";
                 }
             },
@@ -831,7 +832,7 @@ public class WayfarerConfigScreen extends Screen {
             0xA84444,
             () -> {
                 MapBackendRegistry.active().cancelBatchPrebake();
-                this.statusBanner = "已请求取消打包";
+                this.statusBanner = "已请求取消（已烘 LOD 0 已保存在原目录）";
             },
             () -> MapBackendRegistry.active().batchPrebakeStatus().available()
         ));

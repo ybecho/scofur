@@ -1,8 +1,10 @@
 package dev.wayfareratlas.codex.client;
 
+import dev.wayfareratlas.api.MapBackendRegistry;
 import dev.wayfareratlas.codex.CatalogLoader;
 import dev.wayfareratlas.codex.ClientCodexCache;
 import dev.wayfareratlas.codex.PlayerCodexData;
+import dev.wayfareratlas.config.WayfarerClientConfig;
 import dev.wayfareratlas.net.WayfarerPackets;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
@@ -703,8 +705,7 @@ public class CodexScreen extends Screen {
         ctx.disableScissor();
 
         // Subtle hint at bottom of category panel
-        ctx.drawString(this.font, "悬停查看详情", catX + 6, catY + catH - 20, 0xFF6B8DA6, false);
-        ctx.drawString(this.font, "左键点击书卡阅读", catX + 6, catY + catH - 10, 0xFF6B8DA6, false);
+        ctx.drawString(this.font, "左键阅读 · 右键地图定位", catX + 4, catY + catH - 12, 0xFF6B8DA6, false);
 
         // Right Main Grid Panel
         int gridX = catX + catW + 6;
@@ -881,8 +882,13 @@ public class CodexScreen extends Screen {
                 lines.add("发现地点：" + loc);
                 String carrier = (e.sourceCarrier != null && !e.sourceCarrier.isBlank()) ? e.sourceCarrier : ("HOLOTEXT".equals(s.type) ? "全息终端" : "书籍");
                 lines.add("载体：" + carrier + (e.pageCount > 0 ? "  ·  共 " + e.pageCount + " 页" : ""));
+                boolean hasPos = (e.foundX != 0 || e.foundZ != 0);
+                if (hasPos && "FOUND_ONLY".equals(WayfarerClientConfig.get().coordinateDisplayMode)) {
+                    lines.add("坐标：(" + e.foundX + ", " + e.foundY + ", " + e.foundZ + ")");
+                }
+                String footer = hasPos ? "左键阅读 · 右键地图定位" : "左键点击：打开全息阅读器";
                 UiStyle.drawHoloTooltip(ctx, this.font, mouseX, mouseY, this.width, this.height,
-                    header, e.title, lines, "左键点击：打开全息阅读器", hb.accentRgb, s.isNew());
+                    header, e.title, lines, footer, hb.accentRgb, s.isNew());
             } else {
                 List<String> lines = new ArrayList<>();
                 lines.add("所属区域：" + resolveRegionLabel(s.regionId));
@@ -899,6 +905,10 @@ public class CodexScreen extends Screen {
                 List<String> lines = new ArrayList<>();
                 if (c.locationName != null && !c.locationName.isBlank()) lines.add("出处：" + c.locationName);
                 else if (c.regionId != null && !c.regionId.isBlank()) lines.add("区域：" + resolveRegionLabel(c.regionId));
+                boolean hasPos = (c.x != 0 || c.z != 0);
+                if (hasPos && "FOUND_ONLY".equals(WayfarerClientConfig.get().coordinateDisplayMode)) {
+                    lines.add("坐标：(" + c.x + ", " + c.y + ", " + c.z + ")");
+                }
                 if (c.description != null && !c.description.isBlank()) {
                     for (FormattedCharSequence seq : this.font.split(Component.literal(c.description), 196)) {
                         if (lines.size() >= 4) break;
@@ -906,13 +916,22 @@ public class CodexScreen extends Screen {
                     }
                 }
                 UiStyle.drawHoloTooltip(ctx, this.font, mouseX, mouseY, this.width, this.height,
-                    header, name, lines, "已收录入库", hb.accentRgb, false);
+                    header, name, lines, hasPos ? "已收录 · 右键地图定位" : "已收录入库", hb.accentRgb, false);
             } else {
+                String sp = WayfarerClientConfig.get().uncompletedSpoilerMode;
+                boolean canGuide = "GUIDE".equals(sp) && (c.x != 0 || c.z != 0);
                 List<String> lines = new ArrayList<>();
-                lines.add("线索：" + ((c.hint != null && !c.hint.isBlank()) ? c.hint : resolveRegionLabel(c.regionId)));
+                if (!"NONE".equals(sp)) {
+                    lines.add("线索：" + ((c.hint != null && !c.hint.isBlank()) ? c.hint : resolveRegionLabel(c.regionId)));
+                } else {
+                    lines.add("所属区域：" + resolveRegionLabel(c.regionId));
+                }
+                if (canGuide) {
+                    lines.add("坐标：(" + c.x + ", " + c.y + ", " + c.z + ")");
+                }
                 lines.add("状态：尚未发现");
                 UiStyle.drawHoloTooltip(ctx, this.font, mouseX, mouseY, this.width, this.height,
-                    header, "？？？", lines, "", 0x5C7894, false);
+                    header, "？？？", lines, canGuide ? "右键地图定位" : "", 0x5C7894, false);
             }
         }
     }
@@ -1169,8 +1188,16 @@ public class CodexScreen extends Screen {
 
         PlayerCodexData.ClientSummaryPayload summary = ClientCodexCache.getSummary();
         List<CatalogLoader.DeityDef> deities = ClientCodexCache.getDeities();
-        int rowH = 44;
-        subModalScrollMax = Math.max(0.0, deities.size() * (rowH + 5) + 10 - bh);
+        if (deities.isEmpty()) {
+            String empty = "当前地图包尚未配置神明信仰与供奉档案 (deities_catalog.json)";
+            ctx.drawString(this.font, trimToWidth(empty, bw - 16), bx + 10, by + bh / 2 - 4, 0xFF88A8C0, false);
+            subModalScrollMax = 0.0;
+            return;
+        }
+        String spoiler = WayfarerClientConfig.get().uncompletedSpoilerMode;
+        boolean showOfferings = !"NONE".equals(spoiler);
+        int rowH = showOfferings ? 68 : 40;
+        subModalScrollMax = Math.max(0.0, deities.size() * (rowH + 6) + 12 - bh);
         subModalScrollTarget = Math.max(0.0, Math.min(subModalScrollMax, subModalScrollTarget));
 
         ctx.enableScissor(bx + 1, by + 1, bx + bw - 1, by + bh - 1);
@@ -1178,15 +1205,27 @@ public class CodexScreen extends Screen {
         for (CatalogLoader.DeityDef d : deities) {
             if (cy + rowH >= by && cy <= by + bh) {
                 int lv = summary.deityDevotion.getOrDefault(d.id, 0);
+                boolean revealed = showOfferings || lv > 0;
                 UiStyle.drawHoloPanel(ctx, bx + 6, cy, bw - 12, rowH, 0xCC102236, 0x88000000 | (d.accentColor & 0xFFFFFF));
                 ctx.fill(bx + 7, cy + 4, bx + 9, cy + rowH - 4, 0xFF000000 | (d.accentColor & 0xFFFFFF));
-                ctx.drawString(this.font, d.name + "  ·  " + (d.title != null ? d.title : ""), bx + 14, cy + 5, 0xFFF2FCFF, false);
+                String title = (d.name != null ? d.name : d.id) + (d.title != null && !d.title.isBlank() ? "  ·  " + d.title : "");
+                ctx.drawString(this.font, trimToWidth(title, bw - 92), bx + 14, cy + 5, 0xFFF2FCFF, false);
                 String lvStr = "虔诚 Lv." + lv + "/" + d.maxLevel;
                 ctx.drawString(this.font, lvStr, bx + bw - this.font.width(lvStr) - 14, cy + 5, 0xFFF5CD5F, false);
-                ctx.drawString(this.font, trimToWidth("神殿：" + d.shrineLocation, bw - 28), bx + 14, cy + 18, 0xFF9AC2DC, false);
-                ctx.drawString(this.font, trimToWidth("挚爱供品：" + d.adoredOfferings, bw - 28), bx + 14, cy + 30, 0xFF7CE8C8, false);
+                String loc = (d.shrineLocation != null && !d.shrineLocation.isBlank()) ? d.shrineLocation : "未知神殿";
+                ctx.drawString(this.font, trimToWidth("神殿：" + loc, bw - 28), bx + 14, cy + 18, 0xFF9AC2DC, false);
+                if (revealed && showOfferings) {
+                    String liked = (d.likedOfferings != null && !d.likedOfferings.isBlank()) ? d.likedOfferings : "—";
+                    String loved = (d.lovedOfferings != null && !d.lovedOfferings.isBlank()) ? d.lovedOfferings : "—";
+                    String adored = (d.adoredOfferings != null && !d.adoredOfferings.isBlank()) ? d.adoredOfferings : "—";
+                    ctx.drawString(this.font, trimToWidth("喜欢：" + liked, bw - 28), bx + 14, cy + 30, 0xFF9ED4B8, false);
+                    ctx.drawString(this.font, trimToWidth("喜爱：" + loved, bw - 28), bx + 14, cy + 42, 0xFF7CE8C8, false);
+                    ctx.drawString(this.font, trimToWidth("挚爱：" + adored, bw - 28), bx + 14, cy + 54, 0xFFF7D46E, false);
+                } else if (!showOfferings) {
+                    ctx.drawString(this.font, "防剧透已开启（设置中切至提示/引导模式可查看供品清单）", bx + 14, cy + 28, 0xFF6B859E, false);
+                }
             }
-            cy += rowH + 5;
+            cy += rowH + 6;
         }
         ctx.disableScissor();
     }
@@ -1397,10 +1436,17 @@ public class CodexScreen extends Screen {
                     return true;
                 }
             }
-            // Compact fixed-position slots -> Left click unlocked Book/Holotext opens Gaussian Blur Reader!
+            // Compact fixed-position slots -> Left click opens Reader; Right click locates on Map!
             for (SlotHitBox hb : visibleSlotHits) {
                 if (hb.contains(mouseX, mouseY)) {
-                    if (hb.loreSlot != null && hb.loreSlot.isUnlocked()) {
+                    if (button == 1) {
+                        if (tryLocateSlotOnMap(hb)) {
+                            playClick();
+                            return true;
+                        }
+                        return false;
+                    }
+                    if (button == 0 && hb.loreSlot != null && hb.loreSlot.isUnlocked()) {
                         playClick();
                         readerEntryId = hb.loreSlot.id;
                         readerSlotIndex = hb.loreSlot.globalIndex;
@@ -1541,6 +1587,25 @@ public class CodexScreen extends Screen {
     }
 
     // ==================== HELPERS ====================
+
+    private boolean tryLocateSlotOnMap(SlotHitBox hb) {
+        String dim = (this.minecraft != null && this.minecraft.level != null)
+            ? this.minecraft.level.dimension().location().toString()
+            : "minecraft:overworld";
+        if (hb.loreSlot != null && hb.loreSlot.isUnlocked()) {
+            PlayerCodexData.EntrySummary e = hb.loreSlot.unlocked;
+            if (e.foundX != 0 || e.foundZ != 0) {
+                return MapBackendRegistry.active().focusMapOn(dim, e.foundX, e.foundY, e.foundZ);
+            }
+        } else if (hb.collectible != null) {
+            CatalogLoader.CollectibleDef c = hb.collectible;
+            boolean allowed = hb.unlocked || "GUIDE".equals(WayfarerClientConfig.get().uncompletedSpoilerMode);
+            if (allowed && (c.x != 0 || c.z != 0)) {
+                return MapBackendRegistry.active().focusMapOn(dim, c.x, c.y, c.z);
+            }
+        }
+        return false;
+    }
 
     private void sendFlag(String entryId, String flag, boolean val) {
         if (!ClientPlayNetworking.canSend(WayfarerPackets.C2S_TOGGLE_ENTRY_FLAG)) return;
