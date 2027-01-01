@@ -181,9 +181,16 @@ public final class ServerRegionManager {
             this.saveIfDirty();
         }
 
-        BlockPos anchor = customAnchor != null ? customAnchor : region.effectiveAnchor();
+        BlockPos anchor = customAnchor != null ? customAnchor : region.effectiveCinematicAnchor();
+        String triggererName = triggeringPlayer != null ? triggeringPlayer.getName().getString() : "旅者";
+        String regionDisplay = region.definition().name != null && !region.definition().name.isBlank()
+            ? region.definition().name : regionId;
         for (ServerPlayer online : srv.getPlayerList().getPlayers()) {
             if ("global".equals(group) || this.groupKeyFor(online).equals(group)) {
+                boolean isTriggerer = triggeringPlayer != null && online.getUUID().equals(triggeringPlayer.getUUID());
+                // Only play the 3D camera cinematic for the player who triggered the unlock;
+                // teammates silently sync the unlocked region + receive a non-intrusive toast/message.
+                boolean playForThisPlayer = playCinematic && (isTriggerer || triggeringPlayer == null);
                 FriendlyByteBuf buf = PacketByteBufs.create();
                 buf.writeUtf(dimension);
                 buf.writeUtf(regionId);
@@ -191,8 +198,17 @@ public final class ServerRegionManager {
                 if (anchor != null) {
                     buf.writeBlockPos(anchor);
                 }
-                buf.writeBoolean(playCinematic);
+                buf.writeBoolean(playForThisPlayer);
                 ServerPlayNetworking.send(online, WayfarerPackets.REGION_UNLOCK, buf);
+
+                if (newlyAdded && !isTriggerer && triggeringPlayer != null) {
+                    online.displayClientMessage(
+                        net.minecraft.network.chat.Component.literal(
+                            "§b✦ §f" + triggererName + " §7已解锁区域 §e「" + regionDisplay + "」§7，地图迷雾已同步散开"
+                        ),
+                        false
+                    );
+                }
             }
         }
         ExploreEvents.fireServerRegionUnlocked(srv, triggeringPlayer, dimension, region, anchor, newlyAdded);

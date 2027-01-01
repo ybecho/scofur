@@ -542,58 +542,137 @@ public final class UiStyle {
 
     // ==================== HOLO-PAD v1.6.0 DESIGN SYSTEM ====================
 
-    /** Chamfered translucent glass tablet shell dynamically tinted by {@link MapThemeStyle#current()}. */
+    /** Renders crisp scaled text for clear typographic hierarchy (L1 titles, L2 body, L3 micro-labels). */
+    public static void drawScaledString(GuiGraphics ctx, Font font, String text, float x, float y, float scale, int color) {
+        if (text == null || text.isEmpty()) return;
+        ctx.pose().pushPose();
+        ctx.pose().translate(x, y, 0.0f);
+        ctx.pose().scale(scale, scale, 1.0f);
+        ctx.drawString(font, text, 0, 0, color, false);
+        ctx.pose().popPose();
+    }
+
+    /** Renders crisp centered scaled text. */
+    public static void drawScaledCenteredString(GuiGraphics ctx, Font font, String text, float cx, float y, float scale, int color) {
+        if (text == null || text.isEmpty()) return;
+        float w = font.width(text) * scale;
+        drawScaledString(ctx, font, text, cx - w * 0.5f, y, scale, color);
+    }
+
+    /** Smooth GPU-batched rounded rectangle fill (single drawcall). */
+    public static void fillRoundedRect(GuiGraphics ctx, int x, int y, int w, int h, int radius, int argb) {
+        if (w <= 0 || h <= 0 || ((argb >>> 24) & 0xFF) == 0) return;
+        float r = Math.max(0f, Math.min(radius, Math.min(w, h) * 0.45f));
+        if (r < 1.5f) {
+            ctx.fill(x, y, x + w, y + h, argb);
+            return;
+        }
+        StarBatch b = new StarBatch(ctx);
+        // Center & side rectangles
+        b.rect(x + r, y, x + w - r, y + h, argb);
+        b.rect(x, y + r, x + r, y + h - r, argb);
+        b.rect(x + w - r, y + r, x + w, y + h - r, argb);
+        // 4 smooth quarter-circle corner fans (6 segments each)
+        int segs = 6;
+        float[][] corners = {
+            {x + r, y + r, 180f, 270f},
+            {x + w - r, y + r, 270f, 360f},
+            {x + w - r, y + h - r, 0f, 90f},
+            {x + r, y + h - r, 90f, 180f}
+        };
+        for (float[] c : corners) {
+            float cx = c[0], cy = c[1];
+            float aStart = c[2], aStep = (c[3] - c[2]) / segs;
+            for (int i = 0; i < segs; i++) {
+                double a0 = Math.toRadians(aStart + i * aStep);
+                double a1 = Math.toRadians(aStart + (i + 1) * aStep);
+                float x0 = cx + (float) (Math.cos(a0) * r);
+                float y0 = cy + (float) (Math.sin(a0) * r);
+                float x1 = cx + (float) (Math.cos(a1) * r);
+                float y1 = cy + (float) (Math.sin(a1) * r);
+                b.quad(cx, cy, x0, y0, x1, y1, cx, cy, argb);
+            }
+        }
+        b.flush();
+    }
+
+    /** Smooth GPU-batched rounded rectangle outline (single drawcall). */
+    public static void outlineRoundedRect(GuiGraphics ctx, int x, int y, int w, int h, int radius, int argb) {
+        if (w <= 0 || h <= 0 || ((argb >>> 24) & 0xFF) == 0) return;
+        float r = Math.max(0f, Math.min(radius, Math.min(w, h) * 0.45f));
+        if (r < 1.5f) {
+            ctx.renderOutline(x, y, w, h, argb);
+            return;
+        }
+        StarBatch b = new StarBatch(ctx);
+        float t = 1.15f;
+        // 4 straight edges
+        b.line(x + r, y + 0.5f, x + w - r, y + 0.5f, t, argb);
+        b.line(x + r, y + h - 0.5f, x + w - r, y + h - 0.5f, t, argb);
+        b.line(x + 0.5f, y + r, x + 0.5f, y + h - r, t, argb);
+        b.line(x + w - 0.5f, y + r, x + w - 0.5f, y + h - r, t, argb);
+        // 4 smooth corner arcs
+        int segs = 6;
+        float[][] corners = {
+            {x + r, y + r, 180f, 270f},
+            {x + w - r, y + r, 270f, 360f},
+            {x + w - r, y + h - r, 0f, 90f},
+            {x + r, y + h - r, 90f, 180f}
+        };
+        for (float[] c : corners) {
+            float cx = c[0], cy = c[1];
+            float aStart = c[2], aStep = (c[3] - c[2]) / segs;
+            float px = cx + (float) (Math.cos(Math.toRadians(aStart)) * (r - 0.5f));
+            float py = cy + (float) (Math.sin(Math.toRadians(aStart)) * (r - 0.5f));
+            for (int i = 1; i <= segs; i++) {
+                double ang = Math.toRadians(aStart + i * aStep);
+                float nx = cx + (float) (Math.cos(ang) * (r - 0.5f));
+                float ny = cy + (float) (Math.sin(ang) * (r - 0.5f));
+                b.line(px, py, nx, ny, t, argb);
+                px = nx;
+                py = ny;
+            }
+        }
+        b.flush();
+    }
+
+    /** Rounded translucent glass tablet shell dynamically tinted by {@link MapThemeStyle#current()}. */
     public static void drawHoloShell(GuiGraphics ctx, int x, int y, int w, int h) {
         MapThemeStyle theme = MapThemeStyle.current();
-        int cut = 6;
+        int rad = 8;
         // Soft outer theme aura
-        ctx.fill(x - 1, y + cut, x + w + 1, y + h - cut, theme.shellGlow);
-        ctx.fill(x + cut, y - 1, x + w - cut, y + h + 1, theme.shellGlow);
-
-        // Chamfered translucent glass fill
-        fillChamferRect(ctx, x, y, w, h, cut, theme.shellBg);
-        // Inner vertical gradient depth
-        ctx.fillGradient(x + cut, y + 1, x + w - cut, y + Math.max(12, h / 3),
-            0x22000000 | (theme.accentRgb & 0xFFFFFF), theme.shellBg & 0x00FFFFFF);
+        fillRoundedRect(ctx, x - 2, y - 2, w + 4, h + 4, rad + 2, theme.shellGlow);
+        // Smooth rounded translucent glass fill
+        fillRoundedRect(ctx, x, y, w, h, rad, theme.shellBg);
+        // Subtle inner top sheen
+        ctx.fillGradient(x + rad, y + 1, x + w - rad, y + Math.max(12, h / 4),
+            0x20000000 | (theme.accentRgb & 0xFFFFFF), theme.shellBg & 0x00FFFFFF);
 
         // Subtle holographic scanlines
-        int scanCol = 0x09000000 | (theme.accentRgb & 0xFFFFFF);
-        for (int sy = y + 6; sy < y + h - 6; sy += 4) {
-            ctx.fill(x + cut, sy, x + w - cut, sy + 1, scanCol);
+        int scanCol = 0x08000000 | (theme.accentRgb & 0xFFFFFF);
+        for (int sy = y + 8; sy < y + h - 8; sy += 4) {
+            ctx.fill(x + rad, sy, x + w - rad, sy + 1, scanCol);
         }
 
-        // Crisp outer neon/gilded border + inner hairline
-        outlineChamferRect(ctx, x, y, w, h, cut, theme.shellBorder);
-        outlineChamferRect(ctx, x + 2, y + 2, w - 4, h - 4, Math.max(2, cut - 2), 0x44000000 | (theme.accentRgb & 0xFFFFFF));
-
-        // Four glowing corner calibration brackets
-        int br = 10;
-        int col = 0xE8000000 | (theme.accentRgb & 0xFFFFFF);
-        ctx.fill(x + cut + 2, y + 4, x + cut + 2 + br, y + 5, col);
-        ctx.fill(x + 4, y + cut + 2, x + 5, y + cut + 2 + br, col);
-        ctx.fill(x + w - cut - 2 - br, y + 4, x + w - cut - 2, y + 5, col);
-        ctx.fill(x + w - 5, y + cut + 2, x + w - 4, y + cut + 2 + br, col);
-        ctx.fill(x + cut + 2, y + h - 5, x + cut + 2 + br, y + h - 4, col);
-        ctx.fill(x + 4, y + h - cut - 2 - br, x + 5, y + h - cut - 2, col);
-        ctx.fill(x + w - cut - 2 - br, y + h - 5, x + w - cut - 2, y + h - 4, col);
-        ctx.fill(x + w - 5, y + h - cut - 2 - br, x + w - 4, y + h - cut - 2, col);
+        // Crisp rounded neon/gilded border + inner hairline
+        outlineRoundedRect(ctx, x, y, w, h, rad, theme.shellBorder);
+        outlineRoundedRect(ctx, x + 2, y + 2, w - 4, h - 4, Math.max(3, rad - 2), 0x44000000 | (theme.accentRgb & 0xFFFFFF));
     }
 
-    /** Sleek recessed glass container. */
+    /** Sleek rounded recessed glass container. */
     public static void drawHoloPanel(GuiGraphics ctx, int x, int y, int w, int h, int fillColor, int borderColor) {
-        ctx.fill(x, y, x + w, y + h, fillColor);
-        ctx.renderOutline(x, y, w, h, borderColor);
+        fillRoundedRect(ctx, x, y, w, h, 5, fillColor);
+        outlineRoundedRect(ctx, x, y, w, h, 5, borderColor);
     }
 
-    /** Floating secondary modal frame dynamically adapted to {@link MapThemeStyle#current()}. */
+    /** Floating rounded secondary modal frame dynamically adapted to {@link MapThemeStyle#current()}. */
     public static void drawHoloModalFrame(GuiGraphics ctx, int x, int y, int w, int h) {
         MapThemeStyle theme = MapThemeStyle.current();
-        int cut = 6;
-        ctx.fill(x - 3, y + cut, x + w + 3, y + h - cut, theme.shellGlow);
-        ctx.fill(x + cut, y - 3, x + w - cut, y + h + 3, theme.shellGlow);
-        fillChamferRect(ctx, x, y, w, h, cut, 0xFC000000 | (theme.shellBg & 0xFFFFFF));
-        outlineChamferRect(ctx, x, y, w, h, cut, 0xF8000000 | (theme.accentRgb & 0xFFFFFF));
-        outlineChamferRect(ctx, x + 2, y + 2, w - 4, h - 4, Math.max(2, cut - 2), 0x66000000 | (theme.accentRgb & 0xFFFFFF));
+        int rad = 8;
+        fillRoundedRect(ctx, x - 3, y - 3, w + 6, h + 6, rad + 2, theme.shellGlow);
+        fillRoundedRect(ctx, x, y, w, h, rad, 0xD6000000 | (theme.shellBg & 0xFFFFFF));
+        outlineRoundedRect(ctx, x, y, w, h, rad, 0xF8000000 | (theme.accentRgb & 0xFFFFFF));
+        outlineRoundedRect(ctx, x + 2, y + 2, w - 4, h - 4, Math.max(3, rad - 2), 0x55000000 | (theme.accentRgb & 0xFFFFFF));
     }
 
     /** Real-time dynamic ambient decoration pass tinted by {@link MapThemeStyle#current()}. */
@@ -724,16 +803,15 @@ public final class UiStyle {
             ctx.fill(icx + 1, icy + 1, icx + 4, icy + 4, icCol);
         }
 
-        int tw = font.width(label);
-        int tx = x + (w - tw) / 2;
         int ty = y + h - 10;
-        ctx.drawString(font, label, tx, ty, selected ? 0xFFF0FBFF : (hovered ? 0xFFD4ECFA : 0xFF8FAFC8), false);
+        drawScaledCenteredString(ctx, font, label, x + w * 0.5f, ty + 1, 0.84f,
+            selected ? 0xFFF2FCFF : (hovered ? 0xFFD4ECFA : 0xFF8FAFC8));
     }
 
-    /** Clean vector X close button on the bottom of the left Holo-Pad rail. */
+    /** Clean rounded vector X close button on the bottom of the left Holo-Pad rail. */
     public static void drawHoloCloseButton(GuiGraphics ctx, int x, int y, int w, int h, boolean hovered) {
-        ctx.fill(x, y, x + w, y + h, hovered ? 0xCC482028 : 0x99121F30);
-        ctx.renderOutline(x, y, w, h, hovered ? 0xFFFF8899 : 0x88386280);
+        fillRoundedRect(ctx, x, y, w, h, 4, hovered ? 0xB8482028 : 0x7A121F30);
+        outlineRoundedRect(ctx, x, y, w, h, 4, hovered ? 0xFFFF8899 : 0x88386280);
         int cx = x + w / 2;
         int cy = y + h / 2;
         int c = hovered ? 0xFFFFD8DE : 0xFFAECFE4;
@@ -743,30 +821,29 @@ public final class UiStyle {
         }
     }
 
-    /** Sleek Holo-Pad button used inside modals and sub-controls. */
+    /** Sleek rounded Holo-Pad pill button used inside modals and sub-controls. */
     public static void drawHoloButton(GuiGraphics ctx, int x, int y, int w, int h, boolean active, boolean hovered) {
-        int bg = active ? (hovered ? 0xEE226488 : 0xDD1A4E6E) : (hovered ? 0xCC1B3A54 : 0xAA102234);
-        int rim = active ? 0xFF66EAFF : (hovered ? 0xCC58C2EA : 0x88346282);
-        ctx.fill(x, y, x + w, y + h, bg);
-        ctx.renderOutline(x, y, w, h, rim);
+        int bg = active ? (hovered ? 0xCC22688C : 0xB8185072) : (hovered ? 0xA8183A54 : 0x800E2032);
+        int rim = active ? 0xFF70EEFF : (hovered ? 0xCC58C8EE : 0x88386C8E);
+        fillRoundedRect(ctx, x, y, w, h, 4, bg);
+        outlineRoundedRect(ctx, x, y, w, h, 4, rim);
     }
 
-    /** Compact square fixed-position collectible slot (glowing when unlocked, dark silhouette when locked). */
+    /** Compact rounded square fixed-position collectible slot (glowing when unlocked, dark silhouette when locked). */
     public static void drawHoloSlot(GuiGraphics ctx, int x, int y, int size, boolean unlocked, boolean hovered,
                                     int accentRgb, boolean isNew) {
         int bg;
         int rim;
         if (unlocked) {
-            bg = hovered ? 0xEB1A4664 : 0xD2102438;
-            rim = hovered ? 0xFF88F4FF : (0xB8000000 | (accentRgb & 0xFFFFFF));
+            bg = hovered ? 0xD81A4A68 : 0xB40F263C;
+            rim = hovered ? 0xFF8CF6FF : (0xCC000000 | (accentRgb & 0xFFFFFF));
         } else {
-            bg = hovered ? 0xC8142030 : 0xA80C121C;
-            rim = hovered ? 0x994C6A88 : 0x77243446;
+            bg = hovered ? 0xA8142234 : 0x800B131E;
+            rim = hovered ? 0xAA527494 : 0x77283A4E;
         }
-        fillChamferRect(ctx, x, y, size, size, 3, bg);
-        outlineChamferRect(ctx, x, y, size, size, 3, rim);
+        fillRoundedRect(ctx, x, y, size, size, 4, bg);
+        outlineRoundedRect(ctx, x, y, size, size, 4, rim);
         if (unlocked && isNew) {
-            // Subtle golden NEW indicator dot at top-right
             ctx.fill(x + size - 6, y + 3, x + size - 3, y + 6, 0xFFF8CA48);
         }
     }
@@ -842,28 +919,28 @@ public final class UiStyle {
 
         ctx.pose().pushPose();
         ctx.pose().translate(0, 0, 420);
-        fillChamferRect(ctx, tx, ty, boxW, boxH, 4, 0xF5081220);
-        outlineChamferRect(ctx, tx, ty, boxW, boxH, 4, 0xEE000000 | (accentRgb & 0xFFFFFF));
+        fillRoundedRect(ctx, tx, ty, boxW, boxH, 5, 0xEA081424);
+        outlineRoundedRect(ctx, tx, ty, boxW, boxH, 5, 0xEE000000 | (accentRgb & 0xFFFFFF));
 
         int curY = ty + 6;
-        ctx.drawString(font, header, tx + 8, curY, 0xFF000000 | (accentRgb & 0xFFFFFF), false);
+        drawScaledString(ctx, font, header, tx + 8, curY, 0.80f, 0xFF000000 | (accentRgb & 0xFFFFFF));
         if (isNew) {
             int nw = font.width("NEW") + 6;
-            ctx.fill(tx + boxW - nw - 6, curY - 1, tx + boxW - 6, curY + 9, 0xFFF0C03E);
-            ctx.drawString(font, "NEW", tx + boxW - nw - 3, curY, 0xFF14120A, false);
+            fillRoundedRect(ctx, tx + boxW - nw - 6, curY - 1, nw, 10, 3, 0xFFF0C03E);
+            drawScaledString(ctx, font, "NEW", tx + boxW - nw - 3, curY + 1, 0.80f, 0xFF14120A);
         }
-        curY += 11;
-        ctx.drawString(font, title, tx + 8, curY, 0xFFF6FCFF, false);
-        curY += 12;
+        curY += 10;
+        drawScaledString(ctx, font, title, tx + 8, curY, 1.08f, 0xFFF6FCFF);
+        curY += 13;
         if (lines != null) {
             for (String s : lines) {
-                ctx.drawString(font, s, tx + 8, curY, 0xFFA8C8DC, false);
-                curY += 11;
+                drawScaledString(ctx, font, s, tx + 8, curY, 0.88f, 0xFFA8C8DC);
+                curY += 10;
             }
         }
         if (footer != null && !footer.isBlank()) {
             ctx.fill(tx + 8, curY + 1, tx + boxW - 8, curY + 2, 0x553B8EB2);
-            ctx.drawString(font, footer, tx + 8, curY + 5, 0xFF7AF2CE, false);
+            drawScaledString(ctx, font, footer, tx + 8, curY + 5, 0.80f, 0xFF7AF2CE);
         }
         ctx.pose().popPose();
     }
@@ -937,49 +1014,95 @@ public final class UiStyle {
         public void hexNode(float cx, float cy, float r, boolean isRoot, boolean unlocked,
                             boolean available, boolean selected, boolean hovered, double timeSec) {
             float pulse = 0.5f + 0.5f * (float) Math.sin(timeSec * 3.4);
-            if (selected || hovered || (isRoot && unlocked)) {
-                float haloR = r + 3.0f + (selected ? pulse * 2.0f : 0.0f);
-                int haloCol = isRoot ? 0x66F5CD5F : (selected ? 0x887CF2FF : 0x555CE0FF);
-                ring(cx, cy, haloR, 18, 1.3f, haloCol);
+            // 6 vertices of a crisp regular pointy-top hexagon
+            float[] hx = new float[6];
+            float[] hy = new float[6];
+            for (int i = 0; i < 6; i++) {
+                double ang = Math.toRadians(60.0 * i - 30.0);
+                hx[i] = cx + (float) (Math.cos(ang) * r);
+                hy[i] = cy + (float) (Math.sin(ang) * r);
             }
+
+            if (selected) {
+                // Distinct bright double-ring + 4-corner holographic targeting reticle for the selected node!
+                float retR = r + 5.0f + pulse * 2.4f;
+                int selCol = 0xEEFFF088;
+                int selGlow = 0x667CF6FF;
+                ring(cx, cy, r + 3.2f, 24, 1.8f, selGlow);
+                float[] ox = new float[6];
+                float[] oy = new float[6];
+                for (int i = 0; i < 6; i++) {
+                    double ang = Math.toRadians(60.0 * i - 30.0) + timeSec * 0.65;
+                    ox[i] = cx + (float) (Math.cos(ang) * retR);
+                    oy[i] = cy + (float) (Math.sin(ang) * retR);
+                }
+                for (int i = 0; i < 6; i++) {
+                    line(ox[i], oy[i], ox[(i + 1) % 6], oy[(i + 1) % 6], 1.7f, selCol);
+                }
+            } else if (hovered || (isRoot && unlocked)) {
+                float haloR = r + 3.2f;
+                int haloCol = isRoot ? 0x88F5CD5F : 0x775CE0FF;
+                float[] ox = new float[6];
+                float[] oy = new float[6];
+                for (int i = 0; i < 6; i++) {
+                    double ang = Math.toRadians(60.0 * i - 30.0);
+                    ox[i] = cx + (float) (Math.cos(ang) * haloR);
+                    oy[i] = cy + (float) (Math.sin(ang) * haloR);
+                }
+                for (int i = 0; i < 6; i++) {
+                    line(ox[i], oy[i], ox[(i + 1) % 6], oy[(i + 1) % 6], 1.4f, haloCol);
+                }
+            }
+
             int fillCol;
             int rimCol;
             if (isRoot && unlocked) {
-                fillCol = hovered ? 0xEE3E3014 : 0xE62E2410;
-                rimCol = 0xFFFAD664;
+                fillCol = hovered ? 0xCC4A3816 : 0xB8342710;
+                rimCol = 0xFFFAD868;
             } else if (unlocked) {
-                fillCol = (hovered || selected) ? 0xEE184B6E : 0xE210344E;
-                rimCol = (hovered || selected) ? 0xFF98FAFF : 0xFF5CE4FF;
+                fillCol = (hovered || selected) ? 0xCC164C70 : 0xB40E3450;
+                rimCol = (hovered || selected) ? 0xFFA2FCFF : 0xFF5CE6FF;
             } else if (available) {
-                fillCol = hovered ? 0xDC163048 : 0xCC0E2034;
-                int a = (int) (145 + 75 * pulse);
-                rimCol = (a << 24) | 0x5CC0E8;
+                fillCol = hovered ? 0xB814304A : 0x9E0C1E32;
+                int a = (int) (170 + 75 * pulse);
+                rimCol = (a << 24) | 0x62D4F8;
             } else {
-                fillCol = hovered ? 0xC8141E2C : 0xB80C121D;
-                rimCol = hovered ? 0xAA56728C : 0x8832445A;
+                fillCol = hovered ? 0xA8121E2E : 0x8C0A1220;
+                rimCol = hovered ? 0xCC6488A8 : 0x993E5874;
             }
-            float cut = Math.max(3.5f, r * 0.42f);
-            rect(cx - r + cut, cy - r, cx + r - cut, cy + r, fillCol);
-            rect(cx - r, cy - r + cut, cx - r + cut, cy + r - cut, fillCol);
-            rect(cx + r - cut, cy - r + cut, cx + r, cy + r - cut, fillCol);
-            float xL = cx - r, xR = cx + r, yT = cy - r, yB = cy + r;
-            float xLC = xL + cut, xRC = xR - cut, yTC = yT + cut, yBC = yB - cut;
-            line(xLC, yT, xRC, yT, 1.4f, rimCol);
-            line(xRC, yT, xR, yTC, 1.4f, rimCol);
-            line(xR, yTC, xR, yBC, 1.4f, rimCol);
-            line(xR, yBC, xRC, yB, 1.4f, rimCol);
-            line(xRC, yB, xLC, yB, 1.4f, rimCol);
-            line(xLC, yB, xL, yBC, 1.4f, rimCol);
-            line(xL, yBC, xL, yTC, 1.4f, rimCol);
-            line(xL, yTC, xLC, yT, 1.4f, rimCol);
+
+            // Fill exact regular hexagon using 2 convex quads (v0-v1-v2-v3 and v3-v4-v5-v0)
+            quad(hx[0], hy[0], hx[1], hy[1], hx[2], hy[2], hx[3], hy[3], fillCol);
+            quad(hx[3], hy[3], hx[4], hy[4], hx[5], hy[5], hx[0], hy[0], fillCol);
+
+            // Crisp 6-edge neon rim
+            float rimW = (unlocked || selected || hovered) ? 1.8f : 1.25f;
+            for (int i = 0; i < 6; i++) {
+                line(hx[i], hy[i], hx[(i + 1) % 6], hy[(i + 1) % 6], rimW, rimCol);
+            }
+        }
+
+        public void quad(float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3, int argb) {
+            int a = (argb >>> 24) & 0xFF;
+            if (a == 0) return;
+            int r = (argb >>> 16) & 0xFF;
+            int g = (argb >>> 8) & 0xFF;
+            int b = argb & 0xFF;
+            buf.vertex(matrix, x0, y0, 0f).color(r, g, b, a).endVertex();
+            buf.vertex(matrix, x1, y1, 0f).color(r, g, b, a).endVertex();
+            buf.vertex(matrix, x2, y2, 0f).color(r, g, b, a).endVertex();
+            buf.vertex(matrix, x3, y3, 0f).color(r, g, b, a).endVertex();
+            hasVerts = true;
         }
 
         public void flush() {
             if (!hasVerts) return;
             RenderSystem.enableBlend();
             RenderSystem.defaultBlendFunc();
+            RenderSystem.disableCull();
             RenderSystem.setShader(GameRenderer::getPositionColorShader);
             BufferUploader.drawWithShader(buf.end());
+            RenderSystem.enableCull();
             RenderSystem.disableBlend();
         }
     }

@@ -119,7 +119,7 @@ public final class UnlockCinematicController {
 
         BlockPos chosenAnchor = customAnchor;
         if (chosenAnchor == null) {
-            BlockPos regionAnchor = region.effectiveAnchor();
+            BlockPos regionAnchor = region.effectiveCinematicAnchor();
             if (regionAnchor != null && regionAnchor.distSqr(player.blockPosition()) <= 160.0 * 160.0) {
                 chosenAnchor = regionAnchor;
             } else {
@@ -413,7 +413,7 @@ public final class UnlockCinematicController {
 
         double cx = activeRegion.centerBlockX();
         double cz = activeRegion.centerBlockZ();
-        double anchorY = activeRegion.effectiveAnchor().getY();
+        double anchorY = activeRegion.effectiveCinematicAnchor().getY();
         double centerU = MapBackendRegistry.active().projectU(cx, cz);
         double centerV = MapBackendRegistry.active().projectV(cx, anchorY, cz);
 

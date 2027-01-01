@@ -137,9 +137,36 @@ public final class DioramaMapBackend implements MapBackend {
 
     @Override
     public void applyCacheSettingsNow() {
+        Minecraft mc = Minecraft.getInstance();
+        Path worldDir = mc.getSingleplayerServer() != null
+            ? mc.getSingleplayerServer().getWorldPath(LevelResource.ROOT)
+            : null;
+        String dim = mc.level != null ? mc.level.dimension().location().toString() : "minecraft:overworld";
+        NativePrebakePacker.refreshPackTileIndex(worldDir, dim);
+
         MapSession session = MapSession.get();
-        if (session != null && (Object) session.map() instanceof MapLevelBridge bridge) {
-            bridge.der$applyCacheSettingsNow();
+        if (session != null && session.map() != null) {
+            // If a map pack was installed or base LOD changed, auto-merge already-unlocked regions immediately
+            TileStore liveStore = session.map().savedMap();
+            ExploredChunkStore explored = ExploredChunkStore.active();
+            RegionGridIndex idx = dev.wayfareratlas.region.RegionRegistry.indexFor(dim);
+            int baseLod = AtlasTilePolicy.overviewBaseLod();
+            if (liveStore != null && explored != null && !idx.isEmpty()
+                && !NativePrebakePacker.packBaseTiles(dim, baseLod).isEmpty()) {
+                java.util.List<RegionGridIndex.CompiledRegion> unlocked = new java.util.ArrayList<>();
+                for (String id : explored.unlockedRegionsSnapshot()) {
+                    RegionGridIndex.CompiledRegion cr = idx.get(id);
+                    if (cr != null) unlocked.add(cr);
+                }
+                for (RegionGridIndex.CompiledRegion reg : unlocked) {
+                    PrebakedTileMerger.mergeRegionFromPackAsync(
+                        session.map(), liveStore, worldDir, dim, idx, reg, unlocked, baseLod
+                    );
+                }
+            }
+            if ((Object) session.map() instanceof MapLevelBridge bridge) {
+                bridge.der$applyCacheSettingsNow();
+            }
         }
     }
 
@@ -267,8 +294,8 @@ public final class DioramaMapBackend implements MapBackend {
         HardwareProfiler.HardwareInfo hw = HardwareProfiler.current();
         HardwareProfiler.UsageEstimate est = HardwareProfiler.estimate(cfg);
         return String.format(
-            "diorama(baseLOD=%d, pinLOD=%d..11, stream=%d, theme=%s, est12K=%.0fMB[%s], DXT5=%s(%s))",
-            cfg.packBaseMapLod, cfg.pinnedMinLod, cfg.maxStreamingTiles, cfg.mapTheme,
+            "diorama(baseLOD=%d, stream=%d, theme=%s, est12K=%.0fMB[%s], DXT5=%s(%s))",
+            cfg.packBaseMapLod, cfg.maxStreamingTiles, cfg.mapTheme,
             est.totalVramMb(), est.risk(),
             cfg.gpuTextureCompression, hw.compressionSupported() ? "ok" : "unsupported"
         );

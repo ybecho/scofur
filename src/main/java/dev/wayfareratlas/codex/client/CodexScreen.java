@@ -338,9 +338,9 @@ public class CodexScreen extends Screen {
             visP = HoloPadAnimState.easeOutCubic(openRaw);
         }
 
-        // Soft background dim over world
-        int bgA = Math.round(135.0f * visP);
-        ctx.fill(0, 0, this.width, this.height, (bgA << 24) | 0x040912);
+        // Airy holographic atmospheric tint over live 3D world (lets world light shine through!)
+        int bgA = Math.round(56.0f * visP);
+        ctx.fill(0, 0, this.width, this.height, (bgA << 24) | 0x040B16);
 
         boolean animatingShell = visP < 0.999f;
         if (animatingShell) {
@@ -406,14 +406,9 @@ public class CodexScreen extends Screen {
             }
             ctx.pose().popPose();
         } else if (!animatingShell) {
-            // 6. Floating Tooltips (only when no modal covers the screen)
+            // 6. Floating Tooltips (only for Data Bank slots; Star-Map uses the dedicated right-hand Node Inspector!)
             if (hoveredSlot != null) {
                 renderSlotTooltip(ctx, hoveredSlot, mouseX, mouseY);
-            } else if (hoveredStarNode != null) {
-                PlayerCodexData.ClientSummaryPayload summary = ClientCodexCache.getSummary();
-                boolean unlocked = summary.unlockedAchievements.contains(hoveredStarNode.def.id);
-                List<Component> lines = starMap.buildTooltip(hoveredStarNode.def, unlocked);
-                ctx.renderComponentTooltip(this.font, lines, mouseX, mouseY);
             }
         }
 
@@ -427,7 +422,7 @@ public class CodexScreen extends Screen {
     }
 
     private void renderLeftRail(GuiGraphics ctx, int mouseX, int mouseY) {
-        UiStyle.drawHoloPanel(ctx, railX, railY, railW, railH, 0xC80A1524, 0x8832769A);
+        UiStyle.drawHoloPanel(ctx, railX, railY, railW, railH, 0x7A081422, 0x99387FA6);
 
         // Mini Hologram Emblem at top of rail
         int ex = railX + (railW - 22) / 2;
@@ -459,14 +454,18 @@ public class CodexScreen extends Screen {
     }
 
     private void renderTopBar(GuiGraphics ctx, int mouseX, int mouseY, double timeSec) {
-        UiStyle.drawHoloPanel(ctx, topBarX, topBarY, topBarW, topBarH, 0xBB0C192A, 0x8832769A);
+        UiStyle.drawHoloPanel(ctx, topBarX, topBarY, topBarW, topBarH, 0x7A0A1726, 0x99387FA6);
         UiStyle.drawHoloEqualizer(ctx, topBarX + 6, topBarY + 6, timeSec);
-        String title = switch (activeTab) {
-            case TAB_OVERVIEW -> "WAYFARER HOLO-PAD  //  探索总览";
-            case TAB_ADVANCEMENTS -> "WAYFARER HOLO-PAD  //  星图成就";
-            default -> "WAYFARER HOLO-PAD  //  收集数据库";
+        String prefix = "HOLO-PAD // ";
+        String pageTitle = switch (activeTab) {
+            case TAB_OVERVIEW -> "探索总览";
+            case TAB_ADVANCEMENTS -> "星图成就";
+            default -> "收集数据库";
         };
-        ctx.drawString(this.font, title, topBarX + 22, topBarY + 7, 0xFFE2F6FF, false);
+        UiStyle.drawScaledString(ctx, this.font, prefix, topBarX + 22, topBarY + 8, 0.78f, 0xFF6CD6F5);
+        int prefW = Math.round(this.font.width(prefix) * 0.78f);
+        UiStyle.drawScaledString(ctx, this.font, pageTitle, topBarX + 23 + prefW, topBarY + 6, 1.12f, 0xFFF2FCFF);
+        int titleEndX = topBarX + 26 + prefW + Math.round(this.font.width(pageTitle) * 1.12f);
 
         branchPillRects.clear();
         branchPillIds.clear();
@@ -475,6 +474,8 @@ public class CodexScreen extends Screen {
             PlayerCodexData.ClientSummaryPayload summary = ClientCodexCache.getSummary();
             int[] prog = starMap.getBranchProgress(summary.unlockedAchievements);
             String progStr = prog[0] + "/" + prog[1];
+            // Fixed-width slot for branch completion count so branch pills NEVER jump horizontally when switching!
+            int fixedProgSlotW = 38;
             int progW = this.font.width(progStr);
             ctx.drawString(this.font, progStr, topBarX + topBarW - progW - 8, topBarY + 7, 0xFF6EEBFF, false);
 
@@ -487,14 +488,14 @@ public class CodexScreen extends Screen {
                 widths[i] = Math.max(26, this.font.width(lbls[i]) + 10);
                 totalPillW += widths[i] + (i > 0 ? pillGap : 0);
             }
-            int px = topBarX + topBarW - progW - 16 - totalPillW;
-            int minPx = topBarX + this.font.width(title) + 10;
+            int px = topBarX + topBarW - fixedProgSlotW - 14 - totalPillW;
+            int minPx = titleEndX + 8;
             if (px < minPx) px = minPx;
             int py = topBarY + 3;
             int ph = topBarH - 6;
             for (int i = 0; i < branches.length; i++) {
                 int pw = widths[i];
-                if (px + pw > topBarX + topBarW - progW - 12) break;
+                if (px + pw > topBarX + topBarW - fixedProgSlotW - 10) break;
                 boolean sel = branches[i].equals(starMap.getBranch());
                 boolean hov = mouseX >= px && mouseX < px + pw && mouseY >= py && mouseY < py + ph;
                 UiStyle.drawHoloButton(ctx, px, py, pw, ph, sel, hov);
@@ -665,7 +666,7 @@ public class CodexScreen extends Screen {
         int catX = contentX;
         int catY = contentY;
         int catH = contentH;
-        UiStyle.drawHoloPanel(ctx, catX, catY, catW, catH, 0xBB0A1422, 0x88306C8E);
+        UiStyle.drawHoloPanel(ctx, catX, catY, catW, catH, 0x74081422, 0x99387FA6);
 
         int catBtnH = 20;
         int catGap = 4;
@@ -682,21 +683,20 @@ public class CodexScreen extends Screen {
             boolean sel = t.id.equals(selectedCategory);
             boolean hov = mouseX >= bx && mouseX < bx + bw && mouseY >= cy && mouseY < cy + catBtnH
                 && mouseY >= catY + 4 && mouseY <= catY + catViewH + 4;
-            int bg = sel ? 0xDD18405A : (hov ? 0xBB142A40 : 0x880E1C2E);
-            int rim = sel ? (0xFF000000 | t.accentRgb) : (hov ? 0x994890B8 : 0x6628445E);
-            ctx.fill(bx, cy, bx + bw, cy + catBtnH, bg);
-            ctx.renderOutline(bx, cy, bw, catBtnH, rim);
+            int bg = sel ? 0xB8184460 : (hov ? 0x99142E46 : 0x660D1A2C);
+            int rim = sel ? (0xEE000000 | t.accentRgb) : (hov ? 0x994894BE : 0x662A4864);
+            UiStyle.fillRoundedRect(ctx, bx, cy, bw, catBtnH, 4, bg);
+            UiStyle.outlineRoundedRect(ctx, bx, cy, bw, catBtnH, 4, rim);
             if (sel) {
-                ctx.fill(bx + 1, cy + 3, bx + 3, cy + catBtnH - 3, 0xFF000000 | t.accentRgb);
+                ctx.fill(bx + 2, cy + 4, bx + 4, cy + catBtnH - 4, 0xFF000000 | t.accentRgb);
             }
-            // Colored dot
-            ctx.fill(bx + 6, cy + 8, bx + 9, cy + 11, 0xFF000000 | t.accentRgb);
+            ctx.fill(bx + 7, cy + 8, bx + 10, cy + 11, 0xFF000000 | t.accentRgb);
             String cnt = t.unlocked + "/" + t.total;
-            int cntW = this.font.width(cnt);
-            int maxLblW = bw - cntW - 18;
+            int cntW = Math.round(this.font.width(cnt) * 0.80f);
+            int maxLblW = bw - cntW - 19;
             String lbl = trimToWidth(t.label, maxLblW);
-            ctx.drawString(this.font, lbl, bx + 12, cy + 6, sel ? 0xFFF2FCFF : 0xFFB0C8DC, false);
-            ctx.drawString(this.font, cnt, bx + bw - cntW - 4, cy + 6, sel ? (0xFF000000 | t.accentRgb) : 0xFF7492AA, false);
+            UiStyle.drawScaledString(ctx, this.font, lbl, bx + 13, cy + 6.5f, 0.92f, sel ? 0xFFF4FCFF : 0xFFB8D0E4);
+            UiStyle.drawScaledString(ctx, this.font, cnt, bx + bw - cntW - 5, cy + 7.2f, 0.80f, sel ? (0xFF000000 | t.accentRgb) : 0xFF7A9AB4);
 
             catButtonBounds.add(new int[]{bx, cy, bw, catBtnH});
             catButtonIds.add(t.id);
@@ -705,14 +705,14 @@ public class CodexScreen extends Screen {
         ctx.disableScissor();
 
         // Subtle hint at bottom of category panel
-        ctx.drawString(this.font, "左键阅读 · 右键地图定位", catX + 4, catY + catH - 12, 0xFF6B8DA6, false);
+        UiStyle.drawScaledString(ctx, this.font, "左键阅读 · 右键定位", catX + 6, catY + catH - 11, 0.78f, 0xFF7396B2);
 
         // Right Main Grid Panel
         int gridX = catX + catW + 6;
         int gridY = contentY;
         int gridW = contentX + contentW - gridX;
         int gridH = contentH;
-        UiStyle.drawHoloPanel(ctx, gridX, gridY, gridW, gridH, 0xB8091220, 0x88306C8E);
+        UiStyle.drawHoloPanel(ctx, gridX, gridY, gridW, gridH, 0x70071220, 0x99387FA6);
 
         int slotSize = 26;
         int gap = 5;
@@ -946,17 +946,17 @@ public class CodexScreen extends Screen {
             return;
         }
 
-        modalW = Math.min(winW - 36, 420);
-        modalH = Math.min(winH - 26, 296);
+        modalW = Math.min(winW - 56, 396);
+        modalH = Math.min(winH - 42, 276);
         modalX = winX + (winW - modalW) / 2;
         modalY = winY + (winH - modalH) / 2;
         UiStyle.drawHoloModalFrame(ctx, modalX, modalY, modalW, modalH);
 
-        // Header
+        // Header (L3 tag + L1 book title)
         String typeLbl = "HOLOTEXT".equals(entry.entryType) ? "全息文本" : "书籍档案";
         String subHdr = String.format(Locale.ROOT, "ARCHIVE #%03d  //  %s", Math.max(1, readerSlotIndex), typeLbl);
-        ctx.drawString(this.font, subHdr, modalX + 14, modalY + 10, 0xFF66E8FF, false);
-        ctx.drawString(this.font, trimToWidth(entry.title, modalW - 84), modalX + 14, modalY + 22, 0xFFF4FCFF, false);
+        UiStyle.drawScaledString(ctx, this.font, subHdr, modalX + 14, modalY + 9, 0.78f, 0xFF66E8FF);
+        UiStyle.drawScaledString(ctx, this.font, trimToWidth(entry.title, modalW - 96), modalX + 14, modalY + 19, 1.18f, 0xFFF6FCFF);
 
         // Close button top-right
         modalCloseW = 46;
@@ -1116,14 +1116,14 @@ public class CodexScreen extends Screen {
             int accent = Integer.decode(stats[i][2]);
             UiStyle.drawHoloPanel(ctx, cx, cy, cardW, cardH, 0xC00A1626, 0xAA000000 | accent);
             ctx.fill(cx + 1, cy + 1, cx + cardW - 1, cy + 3, 0xFF000000 | accent);
-            ctx.drawString(this.font, stats[i][0], cx + 8, cy + 8, 0xFF9AC0D8, false);
-            ctx.drawString(this.font, stats[i][1], cx + 8, cy + 23, 0xFFF2FCFF, false);
+            UiStyle.drawScaledString(ctx, this.font, stats[i][0], cx + 8, cy + 7, 0.80f, 0xFF9AC4DC);
+            UiStyle.drawScaledString(ctx, this.font, stats[i][1], cx + 8, cy + 20, 1.28f, 0xFFF4FCFF);
         }
 
         // Region Grid (Click any region -> Gaussian Blur Region Towers Modal)
         int regY = cy + cardH + 8;
         int regAreaH = contentH - cardH - 36;
-        UiStyle.drawHoloPanel(ctx, contentX, regY, contentW, regAreaH, 0xB8091220, 0x88306C8E);
+        UiStyle.drawHoloPanel(ctx, contentX, regY, contentW, regAreaH, 0x74081422, 0x99387FA6);
         UiStyle.drawHoloSectionDivider(ctx, this.font, contentX + 8, regY + 6, contentW - 16,
             "大区探索与传送塔", summary.visitedRegions.size(), Math.max(1, ClientCodexCache.getRegions().size()), 0x5FE8FF);
 
@@ -1146,12 +1146,12 @@ public class CodexScreen extends Screen {
             UiStyle.drawHoloPanel(ctx, rx, ry, rW, rH, hov ? 0xDD163850 : (visited ? 0xCC0E2236 : 0xAA0C1420),
                 hov ? 0xFF7CEEFF : (visited ? 0xAA46B4DC : 0x6630465E));
             UiStyle.drawRegionIcon(ctx, r.id, rx + 7, ry + (rH - 16) / 2, visited);
-            ctx.drawString(this.font, r.name != null ? r.name : r.id, rx + 28, ry + 7, visited ? 0xFFF0FBFF : 0xFF8AA4BC, false);
+            UiStyle.drawScaledString(ctx, this.font, r.name != null ? r.name : r.id, rx + 28, ry + 6, 1.05f, visited ? 0xFFF4FCFF : 0xFF8AA4BC);
             List<CatalogLoader.WaypointNodeDef> wps = ClientCodexCache.getWaypointsByRegion(r.id);
             int lit = 0;
             for (CatalogLoader.WaypointNodeDef w : wps) if (summary.unlockedTowers.contains(w.id)) lit++;
-            String sub = "传送塔 " + lit + "/" + Math.max(r.totalTowers, wps.size()) + "  ·  点击详情";
-            ctx.drawString(this.font, trimToWidth(sub, rW - 34), rx + 28, ry + 20, 0xFF7FBCD8, false);
+            String sub = "传送塔 " + lit + "/" + Math.max(r.totalTowers, wps.size()) + "  ·  点击查看";
+            UiStyle.drawScaledString(ctx, this.font, trimToWidth(sub, rW - 34), rx + 28, ry + 20, 0.80f, 0xFF7FBCD8);
             overviewRegionRects.add(new int[]{rx, ry, rW, rH});
             overviewRegionIds.add(r.id);
         }
@@ -1170,13 +1170,14 @@ public class CodexScreen extends Screen {
     }
 
     private void renderFaithModal(GuiGraphics ctx, int mouseX, int mouseY) {
-        modalW = Math.min(winW - 36, 420);
-        modalH = Math.min(winH - 26, 290);
+        modalW = Math.min(winW - 56, 396);
+        modalH = Math.min(winH - 42, 270);
         modalX = winX + (winW - modalW) / 2;
         modalY = winY + (winH - modalH) / 2;
         UiStyle.drawHoloModalFrame(ctx, modalX, modalY, modalW, modalH);
 
-        ctx.drawString(this.font, "PANTHEON ARCHIVE  //  神明信仰", modalX + 14, modalY + 12, 0xFF66E8FF, false);
+        UiStyle.drawScaledString(ctx, this.font, "PANTHEON ARCHIVE //", modalX + 14, modalY + 9, 0.78f, 0xFF66E8FF);
+        UiStyle.drawScaledString(ctx, this.font, "神明信仰与供奉档案", modalX + 14, modalY + 18, 1.12f, 0xFFF6FCFF);
         modalCloseW = 46; modalCloseH = 16;
         modalCloseX = modalX + modalW - modalCloseW - 10; modalCloseY = modalY + 10;
         boolean cHov = mouseX >= modalCloseX && mouseX < modalCloseX + modalCloseW && mouseY >= modalCloseY && mouseY < modalCloseY + modalCloseH;
@@ -1237,7 +1238,8 @@ public class CodexScreen extends Screen {
         modalY = winY + (winH - modalH) / 2;
         UiStyle.drawHoloModalFrame(ctx, modalX, modalY, modalW, modalH);
 
-        ctx.drawString(this.font, "REGION TOWERS  //  " + resolveRegionLabel(selectedRegionSubMenu), modalX + 14, modalY + 12, 0xFF66E8FF, false);
+        UiStyle.drawScaledString(ctx, this.font, "REGION TOWERS //", modalX + 14, modalY + 9, 0.78f, 0xFF66E8FF);
+        UiStyle.drawScaledString(ctx, this.font, resolveRegionLabel(selectedRegionSubMenu), modalX + 14, modalY + 18, 1.12f, 0xFFF6FCFF);
         modalCloseW = 46; modalCloseH = 16;
         modalCloseX = modalX + modalW - modalCloseW - 10; modalCloseY = modalY + 10;
         boolean cHov = mouseX >= modalCloseX && mouseX < modalCloseX + modalCloseW && mouseY >= modalCloseY && mouseY < modalCloseY + modalCloseH;
@@ -1281,7 +1283,7 @@ public class CodexScreen extends Screen {
         starCanvasW = showInspector ? (contentW - inspW - 6) : contentW;
 
         // Left: Cosmic Holo Star-Map Canvas
-        UiStyle.drawHoloPanel(ctx, contentX, contentY, starCanvasW, contentH, 0xDC060C18, 0x88306C8E);
+        UiStyle.drawHoloPanel(ctx, contentX, contentY, starCanvasW, contentH, 0x72060E1C, 0x99387FA6);
         StarMapRenderer.LayoutNode hovered = starMap.render(ctx, this.font,
             contentX + 2, contentY + 2, starCanvasW - 4, contentH - 4,
             mouseX, mouseY, summary.unlockedAchievements);
@@ -1294,37 +1296,36 @@ public class CodexScreen extends Screen {
         for (int i = 0; i < zBtns.length; i++) {
             boolean hov = mouseX >= zx && mouseX < zx + zWs[i] && mouseY >= zy && mouseY < zy + 16;
             UiStyle.drawHoloButton(ctx, zx, zy, zWs[i], 16, false, hov);
-            int tw = this.font.width(zBtns[i]);
-            ctx.drawString(this.font, zBtns[i], zx + (zWs[i] - tw) / 2, zy + 4, 0xFFD8F4FF, false);
+            UiStyle.drawScaledCenteredString(ctx, this.font, zBtns[i], zx + zWs[i] * 0.5f, zy + 4.5f, 0.88f, 0xFFD8F4FF);
             zx += zWs[i] + 4;
         }
 
-        // Right: Floating Holo-Pad Node Inspector Card (matches preview 3!)
+        // Right: Floating Rounded Holo-Pad Node Inspector Card
         if (showInspector) {
             int ix = contentX + starCanvasW + 6;
             int iy = contentY;
-            UiStyle.drawHoloPanel(ctx, ix, iy, inspW, contentH, 0xDC0A1525, 0xCC4EC4EC);
-            ctx.drawString(this.font, "NODE INSPECTOR", ix + 8, iy + 8, 0xFF66E8FF, false);
+            UiStyle.drawHoloPanel(ctx, ix, iy, inspW, contentH, 0x7A091626, 0xCC52CAEE);
+            UiStyle.drawScaledString(ctx, this.font, "NODE INSPECTOR", ix + 8, iy + 8, 0.78f, 0xFF66E8FF);
             StarMapRenderer.LayoutNode sel = starMap.getSelectedNode();
             if (sel != null) {
                 boolean unlocked = summary.unlockedAchievements.contains(sel.def.id);
                 String name = unlocked ? (sel.def.title != null && !sel.def.title.isBlank() ? sel.def.title : sel.def.id) : "？？？";
-                ctx.drawString(this.font, trimToWidth(name, inspW - 16), ix + 8, iy + 21, 0xFFF4FCFF, false);
+                UiStyle.drawScaledString(ctx, this.font, trimToWidth(name, inspW - 20), ix + 8, iy + 19, 1.15f, 0xFFF6FCFF);
 
-                // Status badge
-                String stLbl = unlocked ? "已点亮" : "未解锁";
-                int stW = this.font.width(stLbl) + 10;
-                ctx.fill(ix + 8, iy + 35, ix + 8 + stW, iy + 47, unlocked ? 0xCC164A3E : 0xAA1C2838);
-                ctx.renderOutline(ix + 8, iy + 35, stW, 12, unlocked ? 0xCC5CE8B6 : 0x88526B84);
-                ctx.drawString(this.font, stLbl, ix + 13, iy + 37, unlocked ? 0xFF88F8CE : 0xFF90A8BE, false);
+                // Rounded status pill badge
+                String stLbl = unlocked ? "✦ 已点亮" : "✧ 未解锁";
+                int stW = Math.round(this.font.width(stLbl) * 0.82f) + 12;
+                UiStyle.fillRoundedRect(ctx, ix + 8, iy + 35, stW, 13, 4, unlocked ? 0xB8144E40 : 0x991C2A3C);
+                UiStyle.outlineRoundedRect(ctx, ix + 8, iy + 35, stW, 13, 4, unlocked ? 0xDD62EEBC : 0x8856728C);
+                UiStyle.drawScaledString(ctx, this.font, stLbl, ix + 13, iy + 38, 0.82f, unlocked ? 0xFF90FAD2 : 0xFF98B0C6);
 
-                ctx.fill(ix + 8, iy + 53, ix + inspW - 8, iy + 54, 0x663882A6);
+                ctx.fill(ix + 8, iy + 54, ix + inspW - 8, iy + 55, 0x663882A6);
 
-                int ty = iy + 60;
+                int ty = iy + 61;
                 int wrapW = inspW - 16;
                 String sec1 = (sel.def.hint != null && !sel.def.hint.isBlank()) ? sel.def.hint : "点击星图节点查看详情";
-                ctx.drawString(this.font, "探索指引", ix + 8, ty, 0xFFF5CD5F, false);
-                ty += 12;
+                UiStyle.drawScaledString(ctx, this.font, "探索指引", ix + 8, ty, 0.84f, 0xFFF5CD5F);
+                ty += 11;
                 for (FormattedCharSequence seq : this.font.split(Component.literal(sec1), wrapW)) {
                     if (ty > iy + contentH - 36) break;
                     ctx.drawString(this.font, seq, ix + 8, ty, 0xFFD0E4F2, false);

@@ -105,6 +105,7 @@ public final class ExploredChunkStore {
     private final Long2ObjectOpenHashMap<RegionBucket> regions = new Long2ObjectOpenHashMap<>();
     private final Set<String> unlockedRegions = new HashSet<>();
     private final AtomicLong heatVersion = new AtomicLong(1L);
+    private final AtomicLong maskVersion = new AtomicLong(1L);
     private volatile int maxDwellSeconds;
     private volatile int lastScaledMaxDwell;
     private volatile boolean dirty;
@@ -140,6 +141,10 @@ public final class ExploredChunkStore {
         return ((chunkZ & 31) << 5) | (chunkX & 31);
     }
 
+    public long maskVersion() {
+        return this.maskVersion.get();
+    }
+
     public boolean isExplored(int chunkX, int chunkZ) {
         synchronized (this.lock) {
             RegionBucket bucket = this.regions.get(regionKey(chunkX, chunkZ));
@@ -157,6 +162,7 @@ public final class ExploredChunkStore {
             }
             if (bucket.markExplored(localIndex(chunkX, chunkZ))) {
                 this.dirty = true;
+                this.maskVersion.incrementAndGet();
             }
         }
     }
@@ -188,6 +194,7 @@ public final class ExploredChunkStore {
             }
             if (added > 0) {
                 this.dirty = true;
+                this.maskVersion.incrementAndGet();
             }
         }
         return added;
@@ -206,6 +213,7 @@ public final class ExploredChunkStore {
         synchronized (this.lock) {
             if (this.unlockedRegions.add(regionId)) {
                 this.dirty = true;
+                this.maskVersion.incrementAndGet();
                 return true;
             }
             return false;
@@ -294,6 +302,7 @@ public final class ExploredChunkStore {
             this.dirty = true;
         }
         this.heatVersion.incrementAndGet();
+        this.maskVersion.incrementAndGet();
         this.saveIfDirty();
     }
 
@@ -311,6 +320,7 @@ public final class ExploredChunkStore {
             this.dirty = true;
         }
         this.heatVersion.incrementAndGet();
+        this.maskVersion.incrementAndGet();
         this.saveIfDirty();
     }
 

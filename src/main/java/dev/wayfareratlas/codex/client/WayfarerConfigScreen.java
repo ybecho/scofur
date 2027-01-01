@@ -82,9 +82,8 @@ public class WayfarerConfigScreen extends Screen {
     private boolean srvReroll;
     private boolean canEditServer;
 
-    // Dev & HD-pin tab state
+    // Dev tab state
     private int selectedRegionIdx = 0;
-    private int selectedHdRegionIdx = 0;
     private boolean packSingleRegionOnly = false;
     private boolean confirmSoftReset = false;
     private String statusBanner = "";
@@ -607,22 +606,8 @@ public class WayfarerConfigScreen extends Screen {
 
         this.rows.add(new HeaderRow("PC 端显存与流式池控制"));
         this.rows.add(new SliderRow(
-            "常驻起始 LOD",
-            "常驻显存保护的最低概览层级（默认与地图包底图一致）。",
-            WayfarerClientConfig.MIN_PINNED_LOD,
-            WayfarerClientConfig.MAX_PINNED_LOD,
-            1,
-            () -> cfg.pinnedMinLod,
-            v -> {
-                cfg.pinnedMinLod = v;
-                WayfarerClientConfig.save();
-                MapBackendRegistry.active().applyCacheSettingsNow();
-            },
-            v -> "LOD " + v + "..11"
-        ));
-        this.rows.add(new SliderRow(
             "高清流式上限",
-            "近景高清瓦片（低于常驻 LOD）的 LRU 显存池最大保留数量。",
+            "玩家走过区域的高清瓦片（低于底图层）在 GPU 显存池中的最大保留数量，超出按 LRU 释放。",
             WayfarerClientConfig.MIN_STREAMING_TILES,
             WayfarerClientConfig.MAX_STREAMING_TILES,
             WayfarerClientConfig.STREAMING_TILES_STEP,
@@ -662,76 +647,10 @@ public class WayfarerConfigScreen extends Screen {
         ));
         this.rows.add(new ActionRow(
             "硬件自动调优",
-            "自动检测当前显卡显存与内存，并应用推荐的 LOD 与压缩参数。",
+            "自动检测当前显卡显存与内存，并应用推荐的流式上限与压缩参数。",
             "自动推荐",
             0x2C966E,
             () -> this.statusBanner = MapBackendRegistry.active().autoTuneHardware()
-        ));
-
-        this.rows.add(new HeaderRow("局部持久化高清区"));
-        List<RegionGridIndex.CompiledRegion> hdRegions = currentDimensionRegions();
-        if (!hdRegions.isEmpty()) {
-            this.selectedHdRegionIdx = Math.floorMod(this.selectedHdRegionIdx, hdRegions.size());
-        } else {
-            this.selectedHdRegionIdx = 0;
-        }
-        this.rows.add(new CycleRow(
-            "选择高清区域",
-            "为特定重点区域（如主城）单独指定持久化高清常驻 LOD，不受流式 LRU 淘汰。",
-            () -> {
-                if (hdRegions.isEmpty()) return "无已加载区域";
-                RegionGridIndex.CompiledRegion sel = hdRegions.get(this.selectedHdRegionIdx);
-                String nm = sel.definition().name != null && !sel.definition().name.isBlank()
-                    ? sel.definition().name : sel.definition().id;
-                return nm + " (" + (this.selectedHdRegionIdx + 1) + "/" + hdRegions.size() + ")";
-            },
-            () -> {
-                if (!hdRegions.isEmpty()) {
-                    this.selectedHdRegionIdx = Math.floorMod(this.selectedHdRegionIdx - 1, hdRegions.size());
-                }
-            },
-            () -> {
-                if (!hdRegions.isEmpty()) {
-                    this.selectedHdRegionIdx = (this.selectedHdRegionIdx + 1) % hdRegions.size();
-                }
-            },
-            () -> !hdRegions.isEmpty()
-        ));
-        this.rows.add(new CycleRow(
-            "该区常驻等级",
-            "跟随全局，或强制常驻 LOD 2/1/0。",
-            () -> {
-                if (hdRegions.isEmpty()) return "不可用";
-                RegionGridIndex.CompiledRegion sel = hdRegions.get(this.selectedHdRegionIdx);
-                int cur = cfg.effectiveRegionPinLod(sel.definition().id, sel.definition().persistentPinLod);
-                return switch (cur) {
-                    case 0 -> "常驻 LOD 0";
-                    case 1 -> "常驻 LOD 1";
-                    case 2 -> "常驻 LOD 2";
-                    default -> "跟随全局";
-                };
-            },
-            () -> {
-                if (hdRegions.isEmpty()) return;
-                RegionGridIndex.CompiledRegion sel = hdRegions.get(this.selectedHdRegionIdx);
-                int cur = cfg.effectiveRegionPinLod(sel.definition().id, sel.definition().persistentPinLod);
-                int next = cur <= -1 ? 0 : (cur == 0 ? 1 : (cur == 1 ? 2 : -1));
-                cfg.setRegionPinLod(sel.definition().id, next);
-                WayfarerClientConfig.save();
-                MapBackendRegistry.active().applyCacheSettingsNow();
-                this.statusBanner = sel.definition().name + " 高清常驻: " + (next < 0 ? "跟随全局" : "LOD " + next);
-            },
-            () -> {
-                if (hdRegions.isEmpty()) return;
-                RegionGridIndex.CompiledRegion sel = hdRegions.get(this.selectedHdRegionIdx);
-                int cur = cfg.effectiveRegionPinLod(sel.definition().id, sel.definition().persistentPinLod);
-                int next = cur < 0 ? 2 : (cur == 2 ? 1 : (cur == 1 ? 0 : -1));
-                cfg.setRegionPinLod(sel.definition().id, next);
-                WayfarerClientConfig.save();
-                MapBackendRegistry.active().applyCacheSettingsNow();
-                this.statusBanner = sel.definition().name + " 高清常驻: " + (next < 0 ? "跟随全局" : "LOD " + next);
-            },
-            () -> !hdRegions.isEmpty()
         ));
     }
 
@@ -879,7 +798,7 @@ public class WayfarerConfigScreen extends Screen {
                 if (!regions.isEmpty()) {
                     RegionGridIndex.CompiledRegion sel = regions.get(this.selectedRegionIdx);
                     Minecraft.getInstance().setScreen(null);
-                    RegionUnlockApi.unlockRegionClient(sel.definition().dimension, sel.definition().id, sel.effectiveAnchor(), true);
+                    RegionUnlockApi.unlockRegionClient(sel.definition().dimension, sel.definition().id, sel.effectiveCinematicAnchor(), true);
                 }
             },
             () -> !regions.isEmpty()

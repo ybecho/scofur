@@ -97,7 +97,47 @@ public final class NativePrebakePacker {
     private static TileStore decodeStore;
     private static Path decodeDir;
 
+    // Fast O(1) memory index of available prebaked tiles inside loaded map packs: key = "<safeDim>:<lod>"
+    private static volatile Map<String, Set<TileKey>> packTileIndex = Map.of();
+
     private NativePrebakePacker() {}
+
+    /** Scans loaded map packs (< 2ms) and builds an O(1) index of available prebaked LOD 1..3 tiles. */
+    public static void refreshPackTileIndex(Path worldSaveDir, String dimension) {
+        String safeDim = safeDimKey(dimension);
+        Map<String, Set<TileKey>> next = new HashMap<>(packTileIndex);
+        for (int lod = 1; lod <= 3; lod++) {
+            List<MapPackLoader.PackEntry> entries = MapPackLoader.listFiles(worldSaveDir, "prebake/" + safeDim + "/lod" + lod, ".omt");
+            Set<TileKey> keys = new java.util.HashSet<>(entries.size() * 2 + 1);
+            for (MapPackLoader.PackEntry e : entries) {
+                String fn = e.fileName();
+                if (fn == null || !fn.endsWith(".omt")) continue;
+                String stem = fn.substring(0, fn.length() - 4);
+                int us = stem.indexOf('_');
+                if (us <= 0 || us >= stem.length() - 1) continue;
+                try {
+                    int tu = Integer.parseInt(stem.substring(0, us));
+                    int tv = Integer.parseInt(stem.substring(us + 1));
+                    keys.add(new TileKey(TileKey.SURFACE, tu, tv, lod));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            next.put(safeDim + ":" + lod, java.util.Collections.unmodifiableSet(keys));
+        }
+        packTileIndex = next;
+    }
+
+    /** O(1) check whether loaded map packs contain a prebaked base tile for {@code (dimension, lod, tu, tv)}. */
+    public static boolean hasPackBaseTile(String dimension, int lod, int tu, int tv) {
+        Set<TileKey> set = packTileIndex.get(safeDimKey(dimension) + ":" + lod);
+        return set != null && set.contains(new TileKey(TileKey.SURFACE, tu, tv, lod));
+    }
+
+    /** Returns all prebaked {@link TileKey}s indexed for {@code (dimension, lod)}. */
+    public static Set<TileKey> packBaseTiles(String dimension, int lod) {
+        Set<TileKey> set = packTileIndex.get(safeDimKey(dimension) + ":" + lod);
+        return set == null ? Set.of() : set;
+    }
 
     public static boolean isTempPackerStore(Path folder) {
         return folder != null && (folder.toString().contains(".packer_tmp") || folder.toString().contains(".pack_decode_tmp"));
@@ -438,6 +478,11 @@ public final class NativePrebakePacker {
             MapPackLoader.ensurePacksDirectory();
             Path targetZip = resolveTargetMapPackZip(safeDim);
             int written = injectIntoMapPackZip(exportDir, targetZip, safeDim, exportedCount.get());
+            Minecraft mc = Minecraft.getInstance();
+            Path worldDir = (mc != null && mc.getSingleplayerServer() != null)
+                ? mc.getSingleplayerServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
+                : null;
+            refreshPackTileIndex(worldDir, dim);
             lastStatus = "完成！已将 " + written + " 张 LOD 1~3 底图塞入 " + targetZip.getFileName();
             LOGGER.info("[Wayfarer Atlas] Injected {} native LOD 1~3 base tiles into map pack: {}", written, targetZip);
         } catch (Throwable t) {

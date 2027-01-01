@@ -423,8 +423,8 @@ public class StarMapRenderer {
             autoFitZoom(w, h);
         }
 
-        // Deep holographic cosmic radar viewport
-        ctx.fillGradient(x, y, x + w, y + h, 0xFF060C18, 0xFF0B1628);
+        // Translucent holographic cosmic radar viewport (lets world light subtly shine through!)
+        ctx.fillGradient(x, y, x + w, y + h, 0x86050D1A, 0x940A182B);
 
         ctx.enableScissor(x, y, x + w, y + h);
 
@@ -438,11 +438,11 @@ public class StarMapRenderer {
         for (int rBase : new int[]{90, 168, 246, 324}) {
             float r = (float) (rBase * zoom);
             if (r > 14f && r < Math.max(w, h)) {
-                batch.ring(centerX, centerY, r, 48, 1.0f, 0x2848A6D0);
+                batch.ring(centerX, centerY, r, 48, 1.15f, 0x425CD0F5);
             }
         }
-        batch.rect(x + 2, centerY, x + w - 2, centerY + 1, 0x1A529EC8);
-        batch.rect(centerX, y + 2, centerX + 1, y + h - 2, 0x1A529EC8);
+        batch.rect(x + 2, centerY, x + w - 2, centerY + 1, 0x285CD0F5);
+        batch.rect(centerX, y + 2, centerX + 1, y + h - 2, 0x285CD0F5);
 
         double sweepAngle = (timeSec * 0.78) % (Math.PI * 2.0);
         float sweepR = Math.max(48f, (float) (290.0 * zoom));
@@ -450,8 +450,8 @@ public class StarMapRenderer {
             double ang = sweepAngle - t * 0.055;
             float ex = centerX + (float) (Math.cos(ang) * sweepR);
             float ey = centerY + (float) (Math.sin(ang) * sweepR);
-            int a = (4 - t) * 14;
-            batch.line(centerX, centerY, ex, ey, 1.3f, (a << 24) | 0x62E6FF);
+            int a = (4 - t) * 18;
+            batch.line(centerX, centerY, ex, ey, 1.5f, (a << 24) | 0x62E6FF);
         }
 
         long pulse = (System.currentTimeMillis() / 360L) % 7;
@@ -480,17 +480,17 @@ public class StarMapRenderer {
             boolean bothUnlocked = unlockedIds.contains(parent.def.id) && unlockedIds.contains(node.def.id);
             boolean parentUnlocked = unlockedIds.contains(parent.def.id);
             if (bothUnlocked) {
-                batch.line(px, py, nx, ny, 3.6f, 0x445CE6FF);
-                batch.line(px, py, nx, ny, 1.6f, 0xEEB8F6FF);
+                batch.line(px, py, nx, ny, 4.0f, 0x555CE6FF);
+                batch.line(px, py, nx, ny, 1.8f, 0xF0C4FAFF);
                 double frac = (timeSec * 0.55 + edgeIdx * 0.23) % 1.0;
                 float dx = px + (float) ((nx - px) * frac);
                 float dy = py + (float) ((ny - py) * frac);
-                batch.rect(dx - 1.5f, dy - 1.5f, dx + 1.5f, dy + 1.5f, 0xE8B4FCFF);
+                batch.rect(dx - 1.8f, dy - 1.8f, dx + 1.8f, dy + 1.8f, 0xF0D8FFFF);
             } else if (parentUnlocked) {
-                batch.line(px, py, nx, ny, 2.4f, 0x333A6A8C);
-                batch.line(px, py, nx, ny, 1.1f, 0xAA6A9AC0);
+                batch.line(px, py, nx, ny, 2.6f, 0x444A88B4);
+                batch.line(px, py, nx, ny, 1.3f, 0xCC7AC2EA);
             } else {
-                batch.line(px, py, nx, ny, 1.0f, 0x5534425C);
+                batch.line(px, py, nx, ny, 1.2f, 0x80425C7A);
             }
             edgeIdx++;
         }

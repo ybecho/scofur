@@ -74,8 +74,10 @@ public final class RegionRegistry {
         }
 
         indices = Collections.unmodifiableMap(compiled);
-        RegionTriggerFramework.rebuildEvaluators();
-        FunctionInterceptorRegistry.reload(worldSaveDir);
+        // Disabled in v1.9.1: all regions are now unlocked exclusively via Light Orb absorption
+        // instead of command-block / datapack function interception or expression polling triggers.
+        // RegionTriggerFramework.rebuildEvaluators();
+        // FunctionInterceptorRegistry.reload(worldSaveDir);
         ExploreEvents.fireRegionsReloaded();
         LOGGER.info("[Wayfarer Atlas] Loaded {} static regions across {} dimensions", totalRegions, compiled.size());
     }
@@ -191,13 +193,11 @@ public final class RegionRegistry {
             ? RegionDefinition.IconType.parse(obj.get("icon").getAsString())
             : RegionDefinition.IconType.STATUE;
 
-        BlockPos anchor = null;
-        if (obj.has("anchor") && obj.get("anchor").isJsonArray()) {
-            JsonArray arr = obj.getAsJsonArray("anchor");
-            if (arr.size() >= 3) {
-                anchor = new BlockPos(arr.get(0).getAsInt(), arr.get(1).getAsInt(), arr.get(2).getAsInt());
-            }
-        }
+        BlockPos anchor = parseBlockPos(obj, "anchor");
+        BlockPos orbPos = parseBlockPos(obj, "orbPos");
+        BlockPos cinematicAnchor = parseBlockPos(obj, "cinematicAnchor");
+        // Default TRUE for all regions in v1.9.1 (all regions use Light Orb absorption unless explicitly disabled)
+        boolean useLightOrb = !(obj.has("useLightOrb") && obj.get("useLightOrb").isJsonPrimitive() && !obj.get("useLightOrb").getAsBoolean());
 
         Integer maskColor = obj.has("maskColor")
             ? RegionDefinition.parseHexRgb(obj.get("maskColor").getAsString())
@@ -227,13 +227,21 @@ public final class RegionRegistry {
                 trigger = new RegionDefinition.TriggerSpec(false, RegionDefinition.LogicMode.ALL, 20, "expr", null, p, List.of());
             }
         }
+        return new RegionDefinition(
+            id, name, subtitle, dimension, themeRgb, icon,
+            anchor, orbPos != null ? orbPos : anchor, cinematicAnchor != null ? cinematicAnchor : anchor,
+            useLightOrb, maskColor, shapes, trigger
+        );
+    }
 
-        int persistentPinLod = -1;
-        if (obj.has("persistentPinLod") && obj.get("persistentPinLod").isJsonPrimitive()) {
-            persistentPinLod = Math.max(-1, Math.min(2, obj.get("persistentPinLod").getAsInt()));
+    private static BlockPos parseBlockPos(JsonObject obj, String key) {
+        if (obj.has(key) && obj.get(key).isJsonArray()) {
+            JsonArray arr = obj.getAsJsonArray(key);
+            if (arr.size() >= 3) {
+                return new BlockPos(arr.get(0).getAsInt(), arr.get(1).getAsInt(), arr.get(2).getAsInt());
+            }
         }
-
-        return new RegionDefinition(id, name, subtitle, dimension, themeRgb, icon, anchor, maskColor, shapes, trigger, persistentPinLod);
+        return null;
     }
 
     private static RegionDefinition.ShapeSpec parseShape(JsonObject o) {

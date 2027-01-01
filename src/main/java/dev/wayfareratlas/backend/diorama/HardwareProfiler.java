@@ -168,23 +168,20 @@ public final class HardwareProfiler {
      * Estimates peak VRAM usage for the given settings assuming a 12000x12000 world (or observed tile count).
      */
     public static UsageEstimate estimate(WayfarerClientConfig cfg) {
-        return estimate(cfg.pinnedMinLod, cfg.maxStreamingTiles, cfg.gpuTextureCompression, cfg.gpuCompressOverviewOnly);
+        return estimate(AtlasTilePolicy.overviewBaseLod(), cfg.maxStreamingTiles, cfg.gpuTextureCompression, cfg.gpuCompressOverviewOnly);
     }
 
-    public static UsageEstimate estimate(int pinnedMinLod, int streamingCap, boolean compression, boolean overviewOnly) {
-        int lod = Math.max(WayfarerClientConfig.MIN_PINNED_LOD, Math.min(WayfarerClientConfig.MAX_PINNED_LOD, pinnedMinLod));
-        int hdPinned = AtlasTilePolicy.pinnedHdTileCount();
-        int pinnedTiles = FULL_12K_PINNED_TILES[lod] + hdPinned;
+    public static UsageEstimate estimate(int baseLod, int streamingCap, boolean compression, boolean overviewOnly) {
+        int lod = Math.max(1, Math.min(11, baseLod));
+        int pinnedTiles = FULL_12K_PINNED_TILES[lod];
 
         boolean activeCompress = compression && (cachedInfo == null || cachedInfo.compressionSupported());
         double pinnedPerTile = activeCompress ? TILE_MB_COMPRESSED : TILE_MB_RAW;
-        double hdPerTile = (activeCompress && !overviewOnly) ? TILE_MB_COMPRESSED : TILE_MB_RAW;
-        // Streaming pool mixes LOD 0 and LOD 1..(pinnedMinLod-1)
         double streamingPerTile = activeCompress && !overviewOnly
             ? TILE_MB_COMPRESSED
             : (activeCompress ? (TILE_MB_RAW * 0.70 + TILE_MB_COMPRESSED * 0.30) : TILE_MB_RAW);
 
-        double pinnedMb = FULL_12K_PINNED_TILES[lod] * pinnedPerTile + hdPinned * hdPerTile;
+        double pinnedMb = FULL_12K_PINNED_TILES[lod] * pinnedPerTile;
         double streamingMb = streamingCap * streamingPerTile;
         double totalMb = pinnedMb + streamingMb;
 
@@ -243,7 +240,6 @@ public final class HardwareProfiler {
     public static RecommendedSettings applyRecommended(WayfarerClientConfig cfg) {
         RecommendedSettings rec = recommend();
         cfg.cacheOptimizeEnabled = true;
-        cfg.pinnedMinLod = rec.pinnedMinLod();
         cfg.maxStreamingTiles = rec.maxStreamingTiles();
         cfg.gpuTextureCompression = rec.gpuTextureCompression();
         cfg.gpuCompressOverviewOnly = rec.gpuCompressOverviewOnly();
@@ -287,7 +283,6 @@ public final class HardwareProfiler {
             return changed;
         }
 
-        int origLod = cfg.pinnedMinLod;
         int origCap = cfg.maxStreamingTiles;
 
         // Step 1: If driver supports DXT5, enable overview compression first to keep visual fidelity.
@@ -297,19 +292,13 @@ public final class HardwareProfiler {
             est = estimate(cfg);
         }
 
-        // Step 2: Raise pinnedMinLod step by step (2 -> 3 -> 4 -> 5) until safe.
-        while (est.risk() == RiskLevel.DANGER && cfg.pinnedMinLod < 5) {
-            cfg.pinnedMinLod++;
-            est = estimate(cfg);
-        }
-
-        // Step 3: Reduce streaming cap down to a safe floor (128).
+        // Step 2: Reduce streaming cap down to a safe floor (128).
         while (est.risk() == RiskLevel.DANGER && cfg.maxStreamingTiles > 128) {
             cfg.maxStreamingTiles = Math.max(128, cfg.maxStreamingTiles - WayfarerClientConfig.STREAMING_TILES_STEP);
             est = estimate(cfg);
         }
 
-        // Step 4: If still dangerous and compression is available, compress LOD 0 as well.
+        // Step 3: If still dangerous and compression is available, compress LOD 0 as well.
         if (est.risk() == RiskLevel.DANGER && info.compressionSupported() && cfg.gpuCompressOverviewOnly) {
             cfg.gpuCompressOverviewOnly = false;
             est = estimate(cfg);
@@ -317,8 +306,8 @@ public final class HardwareProfiler {
 
         changed = true;
         lastSafetyNotice = String.format(
-            "检测到设备显存/内存预算紧张，已自动回退：常驻 LOD %d→%d，流式上限 %d→%d（预估 %.0f MB）",
-            origLod, cfg.pinnedMinLod, origCap, cfg.maxStreamingTiles, est.totalVramMb()
+            "检测到设备显存/内存预算紧张，已自动收紧流式上限 %d→%d（预估 %.0f MB）",
+            origCap, cfg.maxStreamingTiles, est.totalVramMb()
         );
         LOGGER.warn("[Wayfarer Atlas] {}", lastSafetyNotice);
         WayfarerClientConfig.save();

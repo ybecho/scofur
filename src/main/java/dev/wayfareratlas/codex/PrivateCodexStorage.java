@@ -28,19 +28,90 @@ public final class PrivateCodexStorage {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
     private static Path playersDir;
+    private static Path sharedCollectiblesFile;
     private static final Map<UUID, PlayerCodexData> CACHE = new ConcurrentHashMap<>();
     private static final Set<UUID> DIRTY = ConcurrentHashMap.newKeySet();
+    private static final Set<String> SHARED_COLLECTIBLES = ConcurrentHashMap.newKeySet();
+    private static volatile boolean sharedDirty = false;
 
     private PrivateCodexStorage() {}
 
     public static void init(MinecraftServer server) {
         CACHE.clear();
         DIRTY.clear();
-        playersDir = server.getWorldPath(LevelResource.ROOT).resolve("wayfarer_atlas").resolve("players");
+        SHARED_COLLECTIBLES.clear();
+        sharedDirty = false;
+        Path atlasDir = server.getWorldPath(LevelResource.ROOT).resolve("wayfarer_atlas");
+        playersDir = atlasDir.resolve("players");
+        sharedCollectiblesFile = atlasDir.resolve("shared_collectibles.json");
         try {
             Files.createDirectories(playersDir);
         } catch (Exception e) {
             LOGGER.error("Failed to create player codex directory {}", playersDir, e);
+        }
+        loadSharedCollectibles();
+    }
+
+    /** Merges all globally shared collectibles into {@code data}. */
+    public static boolean syncSharedInto(PlayerCodexData data) {
+        if (data == null || SHARED_COLLECTIBLES.isEmpty()) return false;
+        ensureNonNull(data);
+        boolean changed = false;
+        for (String id : SHARED_COLLECTIBLES) {
+            if (data.collectedCollectibles.add(id)) {
+                data.collectedStaticIds.add(id);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    /**
+     * Merges {@code candidateIds} into the server-wide shared collectible pool and propagates
+     * newly discovered IDs into all cached players. Returns the set of brand-new shared IDs.
+     */
+    public static Set<String> mergeIntoSharedCollectibles(Set<String> candidateIds) {
+        if (candidateIds == null || candidateIds.isEmpty()) return Set.of();
+        Set<String> newlyShared = new LinkedHashSet<>();
+        for (String id : candidateIds) {
+            if (id != null && !id.isBlank() && SHARED_COLLECTIBLES.add(id)) {
+                newlyShared.add(id);
+            }
+        }
+        if (!newlyShared.isEmpty()) {
+            sharedDirty = true;
+            saveSharedIfDirty();
+            for (Map.Entry<UUID, PlayerCodexData> e : CACHE.entrySet()) {
+                if (syncSharedInto(e.getValue())) {
+                    DIRTY.add(e.getKey());
+                }
+            }
+        }
+        return newlyShared;
+    }
+
+    public static void saveSharedIfDirty() {
+        if (!sharedDirty || sharedCollectiblesFile == null) return;
+        sharedDirty = false;
+        try {
+            SafeFiles.atomicWriteString(sharedCollectiblesFile, GSON.toJson(new ArrayList<>(SHARED_COLLECTIBLES)));
+        } catch (Exception e) {
+            sharedDirty = true;
+            LOGGER.error("Failed to save shared collectibles {}", sharedCollectiblesFile, e);
+        }
+    }
+
+    private static void loadSharedCollectibles() {
+        if (sharedCollectiblesFile == null || !Files.isRegularFile(sharedCollectiblesFile)) return;
+        try (Reader r = Files.newBufferedReader(sharedCollectiblesFile, StandardCharsets.UTF_8)) {
+            String[] arr = GSON.fromJson(r, String[].class);
+            if (arr != null) {
+                for (String id : arr) {
+                    if (id != null && !id.isBlank()) SHARED_COLLECTIBLES.add(id);
+                }
+            }
+        } catch (Exception e) {
+            LOGGER.error("Failed to read shared collectibles {}", sharedCollectiblesFile, e);
         }
     }
 
@@ -60,6 +131,7 @@ public final class PrivateCodexStorage {
     }
 
     public static void saveAllDirty() {
+        saveSharedIfDirty();
         List<UUID> snapshot = new ArrayList<>(DIRTY);
         for (UUID uuid : snapshot) saveIfDirty(uuid);
     }
@@ -93,13 +165,20 @@ public final class PrivateCodexStorage {
                 PlayerCodexData loaded = GSON.fromJson(r, PlayerCodexData.class);
                 if (loaded != null) {
                     ensureNonNull(loaded);
+                    // Back-populate existing personal collectibles into global shared pool & sync shared pool in
+                    if (!loaded.collectedCollectibles.isEmpty()) {
+                        mergeIntoSharedCollectibles(loaded.collectedCollectibles);
+                    }
+                    syncSharedInto(loaded);
                     return loaded;
                 }
             } catch (Exception e) {
                 LOGGER.error("Failed to read codex state for {}", uuid, e);
             }
         }
-        return new PlayerCodexData();
+        PlayerCodexData fresh = new PlayerCodexData();
+        syncSharedInto(fresh);
+        return fresh;
     }
 
     private static void ensureNonNull(PlayerCodexData d) {

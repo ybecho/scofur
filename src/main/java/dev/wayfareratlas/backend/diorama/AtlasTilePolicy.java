@@ -3,93 +3,24 @@ package dev.wayfareratlas.backend.diorama;
 import dev.diorama.Facing;
 import dev.diorama.Projection;
 import dev.diorama.bake.TileKey;
-import dev.wayfareratlas.api.ExploreEvents;
 import dev.wayfareratlas.config.WayfarerClientConfig;
 import dev.wayfareratlas.region.ExploredChunkStore;
 import dev.wayfareratlas.region.RegionGridIndex;
 import dev.wayfareratlas.region.RegionRegistry;
-import java.util.Collections;
-import java.util.HashSet;
-import java.util.Set;
 import net.minecraft.util.Mth;
 
 /**
- * Single Source of Truth for all tile LOD, pinning, streaming LRU eviction, prewarming,
- * exploration visibility, and developer override decisions.
+ * Single Source of Truth for tile LOD pinning, streaming LRU eviction, exploration visibility,
+ * and dynamic per-region write cutoffs.
  *
- * <p>Eliminates scattered, conflicting LOD checks across {@code MapLevelMixin},
- * {@code MapViewportMixin}, {@code NativePrebakePacker}, and {@code PrebakedTileMerger}.
- * Future P1 per-region persistent HD pinning hooks cleanly into {@link #isPinned(TileKey)}.
+ * <p>Base map tiles ({@code lod >= overviewBaseLod()}, i.e. {@code LOD 1..3} from the map pack)
+ * remain permanently pinned in VRAM so zooming out never flickers; finer walked tiles
+ * ({@code lod < overviewBaseLod()}) stream on-demand via LRU.
  */
 public final class AtlasTilePolicy {
-    /** Default Top-Down overview base LOD for fast region unlocks and silent pre-baking. */
     public static final int DEFAULT_OVERVIEW_LOD = 3;
-    /** Hard VRAM safety ceiling on total per-region persistent HD pinned tiles. */
-    public static final int MAX_PINNED_HD_TILES = 1200;
-
-    private static volatile Set<TileKey> pinnedHdKeys = Set.of();
-    private static volatile String pinnedHdDimension = "";
-    private static volatile boolean pinnedHdDirty = true;
-
-    static {
-        ExploreEvents.onRegionsReloaded(AtlasTilePolicy::invalidatePinnedHdCache);
-    }
 
     private AtlasTilePolicy() {}
-
-    public static void invalidatePinnedHdCache() {
-        pinnedHdDirty = true;
-    }
-
-    /** Returns the number of currently pinned local high-res (LOD 0..2) tiles for VRAM accounting. */
-    public static int pinnedHdTileCount() {
-        return pinnedHdKeys.size();
-    }
-
-    /**
-     * Rebuilds (if dirty) and returns the set of locally pinned high-res {@link TileKey}s for
-     * regions configured with {@code persistentPinLod} (in JSON or {@code client.json}), capped
-     * safely by {@link #MAX_PINNED_HD_TILES}.
-     */
-    public static Set<TileKey> pinnedHdTileKeys(String dimension, int minY, int maxY) {
-        if (dimension == null) {
-            return Set.of();
-        }
-        if (!pinnedHdDirty && dimension.equals(pinnedHdDimension)) {
-            return pinnedHdKeys;
-        }
-        WayfarerClientConfig cfg = WayfarerClientConfig.get();
-        RegionGridIndex index = RegionRegistry.indexFor(dimension);
-        if (index.isEmpty()) {
-            pinnedHdDimension = dimension;
-            pinnedHdKeys = Set.of();
-            pinnedHdDirty = false;
-            return pinnedHdKeys;
-        }
-        int globalPin = cfg.pinnedMinLod;
-        Set<TileKey> next = new HashSet<>();
-        for (RegionGridIndex.CompiledRegion region : index.regions()) {
-            int pinLod = cfg.effectiveRegionPinLod(region.definition().id, region.definition().persistentPinLod);
-            if (pinLod < 0 || pinLod >= globalPin) {
-                continue;
-            }
-            for (int lod = globalPin - 1; lod >= pinLod; lod--) {
-                for (TileKey k : PrebakedTileMerger.tileKeysForRegionAtLod(region, minY, maxY, lod)) {
-                    if (next.size() >= MAX_PINNED_HD_TILES) {
-                        break;
-                    }
-                    next.add(k);
-                }
-                if (next.size() >= MAX_PINNED_HD_TILES) {
-                    break;
-                }
-            }
-        }
-        pinnedHdDimension = dimension;
-        pinnedHdKeys = Collections.unmodifiableSet(next);
-        pinnedHdDirty = false;
-        return pinnedHdKeys;
-    }
 
     /**
      * Returns the effective forced LOD ({@code 0..11}) if dev single-LOD isolation is active,
@@ -109,10 +40,9 @@ public final class AtlasTilePolicy {
 
     /**
      * Dynamic per-region write cutoff for real-time Diorama shrinking:
-     * returns {@code true} if {@code key} (at {@code lod >= baseLod}) sits entirely inside an
-     * already-unlocked region where the map pack's complete base map is authoritative — preventing
-     * redundant CPU/disk shrink overhead while still allowing walked chunks in LOCKED regions
-     * to shrink up to LOD 3 normally so zooming out never hides on-foot exploration.
+     * returns {@code true} if {@code key} (at {@code lod >= baseLod}) sits inside an already-unlocked
+     * region where the map pack's base map is authoritative — eliminating redundant shrink overhead
+     * while still allowing walked chunks in LOCKED regions to shrink up to LOD 3 normally.
      */
     public static boolean shouldSkipShrinkForUnlockedBase(TileKey key) {
         if (key == null || key.isCave() || key.lod() < overviewBaseLod()) {
@@ -141,17 +71,9 @@ public final class AtlasTilePolicy {
     }
 
     /**
-     * Minimum LOD that remains permanently pinned in VRAM and prewarmed on world join.
-     * Under dev single-LOD lock, only the locked LOD is prewarmed/pinned.
-     */
-    public static int effectivePinMinLod() {
-        int f = forcedLod();
-        return f >= 0 ? f : WayfarerClientConfig.get().pinnedMinLod;
-    }
-
-    /**
      * Whether {@code key} is pinned permanently in GPU VRAM (exempt from LRU streaming eviction).
-     * Future per-region persistent HD pinning only needs to add a check right here.
+     * Always pins the active base map tier ({@code lod >= overviewBaseLod()}); finer walked tiles
+     * stream dynamically via LRU.
      */
     public static boolean isPinned(TileKey key) {
         if (key == null || key.isCave()) {
@@ -161,7 +83,7 @@ public final class AtlasTilePolicy {
         if (f >= 0) {
             return key.lod() == f;
         }
-        return key.lod() >= WayfarerClientConfig.get().pinnedMinLod || pinnedHdKeys.contains(key);
+        return key.lod() >= overviewBaseLod();
     }
 
     /** Whether {@code key} is permitted to load or stand-in under current dev LOD lock. */
@@ -179,8 +101,9 @@ public final class AtlasTilePolicy {
     }
 
     /**
-     * Unified exploration visibility gate: returns {@code true} if {@code key} is allowed to be
-     * loaded from disk into {@code MapLevel} based on current exploration state & dev toggles.
+     * Unified exploration visibility gate for live disk tile loading.
+     * Base map tiers ({@code lod >= overviewBaseLod()}) are always permitted to stay resident in VRAM
+     * because the independent logical cloud mask strictly seals all locked/unexplored areas.
      */
     public static boolean isAllowedByExploration(TileKey key, int minY, int maxY) {
         if (key == null || key.isCave()) {
@@ -188,6 +111,10 @@ public final class AtlasTilePolicy {
         }
         WayfarerClientConfig cfg = WayfarerClientConfig.get();
         if (!cfg.enabled || cfg.devDisableFog) {
+            return true;
+        }
+        // Base map tiles stay resident safely beneath the independent logical cloud mask
+        if (key.lod() >= overviewBaseLod()) {
             return true;
         }
         ExploredChunkStore explored = ExploredChunkStore.active();
@@ -225,7 +152,6 @@ public final class AtlasTilePolicy {
                 if (wz > maxBz) maxBz = wz;
             }
         }
-        // Pad by 3 chunks (48 blocks) so 32-block outward feathered borders always remain visible
         return explored.hasAnyExploredInChunkBox(
             (minBx >> 4) - 3, (minBz >> 4) - 3,
             (maxBx >> 4) + 3, (maxBz >> 4) + 3

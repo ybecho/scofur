@@ -22,6 +22,7 @@ public final class WayfarerPackets {
     public static final ResourceLocation REGION_UNLOCK = new ResourceLocation(MOD_ID, "region_unlock");
     public static final ResourceLocation TILE_REQUEST = new ResourceLocation(MOD_ID, "tile_request");
     public static final ResourceLocation TILE_FRAGMENT = new ResourceLocation(MOD_ID, "tile_fragment");
+    public static final ResourceLocation C2S_ABSORB_LIGHT_ORB = new ResourceLocation(MOD_ID, "c2s_absorb_light_orb");
 
     // --- Chronicle Codex & Utility Channels (S2C) ---
     public static final ResourceLocation S2C_CODEX_HANDSHAKE = new ResourceLocation(MOD_ID, "s2c_codex_handshake");

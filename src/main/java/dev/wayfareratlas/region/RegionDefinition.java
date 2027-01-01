@@ -220,11 +220,15 @@ public final class RegionDefinition {
     public final int themeColorRgb;
     public final IconType icon;
     public final BlockPos anchor;
+    /** Optional interaction / light-orb trigger position (defaults to {@code anchor} if omitted). */
+    public final BlockPos orbPos;
+    /** Optional 3D unlock cinematic beam &amp; orbit center (defaults to {@code anchor} if omitted). */
+    public final BlockPos cinematicAnchor;
+    /** When true, spawns an interactive world Light Orb at {@code orbPos} decoupled from buttons. */
+    public final boolean useLightOrb;
     public final Integer maskColorRgb;
     public final List<ShapeSpec> shapes;
     public final TriggerSpec trigger;
-    /** Optional per-region persistent high-res pin LOD ({@code -1} = global default, {@code 0..2} = pinned HD). */
-    public final int persistentPinLod;
 
     public RegionDefinition(
         String id,
@@ -238,7 +242,7 @@ public final class RegionDefinition {
         List<ShapeSpec> shapes,
         TriggerSpec trigger
     ) {
-        this(id, name, subtitle, dimension, themeColorRgb, icon, anchor, maskColorRgb, shapes, trigger, -1);
+        this(id, name, subtitle, dimension, themeColorRgb, icon, anchor, anchor, anchor, false, maskColorRgb, shapes, trigger);
     }
 
     public RegionDefinition(
@@ -249,10 +253,12 @@ public final class RegionDefinition {
         int themeColorRgb,
         IconType icon,
         BlockPos anchor,
+        BlockPos orbPos,
+        BlockPos cinematicAnchor,
+        boolean useLightOrb,
         Integer maskColorRgb,
         List<ShapeSpec> shapes,
-        TriggerSpec trigger,
-        int persistentPinLod
+        TriggerSpec trigger
     ) {
         this.id = id;
         this.name = name != null && !name.isEmpty() ? name : id;
@@ -261,10 +267,12 @@ public final class RegionDefinition {
         this.themeColorRgb = themeColorRgb & 0x00FFFFFF;
         this.icon = icon == null ? IconType.STATUE : icon;
         this.anchor = anchor;
+        this.orbPos = orbPos != null ? orbPos : anchor;
+        this.cinematicAnchor = cinematicAnchor != null ? cinematicAnchor : anchor;
+        this.useLightOrb = useLightOrb;
         this.maskColorRgb = maskColorRgb;
         this.shapes = shapes == null ? Collections.emptyList() : Collections.unmodifiableList(shapes);
         this.trigger = trigger;
-        this.persistentPinLod = persistentPinLod < 0 ? -1 : Math.min(2, persistentPinLod);
     }
 
     public int themeArgb(int alpha) {

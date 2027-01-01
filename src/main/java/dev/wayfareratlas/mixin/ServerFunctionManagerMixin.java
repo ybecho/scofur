@@ -44,6 +44,9 @@ public abstract class ServerFunctionManagerMixin {
         CommandSourceStack source,
         CallbackInfoReturnable<Integer> cir
     ) {
+        // Disabled in v1.9.1: region unlocks are triggered exclusively by Light Orb absorption,
+        // no longer by command blocks or datapack function interception.
+        /*
         if (this.wa$intercepting) {
             return;
         }
@@ -55,5 +58,6 @@ public abstract class ServerFunctionManagerMixin {
         } finally {
             this.wa$intercepting = false;
         }
+        */
     }
 }

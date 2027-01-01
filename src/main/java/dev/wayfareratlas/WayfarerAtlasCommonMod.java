@@ -205,6 +205,23 @@ public final class WayfarerAtlasCommonMod implements ModInitializer {
             });
         });
 
+        ServerPlayNetworking.registerGlobalReceiver(WayfarerPackets.C2S_ABSORB_LIGHT_ORB, (server, player, handler, buf, sender) -> {
+            String dim = buf.readUtf(128);
+            String regionId = buf.readUtf(128);
+            server.execute(() -> {
+                ServerRegionManager mgr = ServerRegionManager.get();
+                if (mgr == null || player == null) return;
+                if (!player.level().dimension().location().toString().equals(dim)) return;
+                dev.wayfareratlas.region.RegionGridIndex.CompiledRegion cr = dev.wayfareratlas.region.RegionRegistry.region(dim, regionId);
+                if (cr == null || !cr.definition().useLightOrb) return;
+                net.minecraft.core.BlockPos orbPos = cr.effectiveOrbPos();
+                if (orbPos != null && player.distanceToSqr(orbPos.getX() + 0.5, orbPos.getY() + 1.25, orbPos.getZ() + 0.5) > 144.0) {
+                    return; // Anti-spoof distance check (12 blocks)
+                }
+                mgr.unlockRegion(server, player, dim, regionId, cr.effectiveCinematicAnchor(), true);
+            });
+        });
+
         ServerPlayNetworking.registerGlobalReceiver(WayfarerPackets.C2S_OPEN_CODEX, (server, player, handler, buf, sender) -> {
             server.execute(() -> {
                 if (!WayfarerServerConfig.get().codex.enabled) return;
@@ -279,6 +296,7 @@ public final class WayfarerAtlasCommonMod implements ModInitializer {
                 }
                 if (data.collectedCollectibles.size() > prevCollectibles) {
                     syncCatalogsToPlayer(player, data);
+                    broadcastSharedCollectiblesIfNew(server, player, data);
                 }
                 syncSummaryToPlayer(player, data);
             });
@@ -329,7 +347,8 @@ public final class WayfarerAtlasCommonMod implements ModInitializer {
             if (mgr != null) {
                 mgr.tickTransfers();
             }
-            RegionTriggerFramework.tickServer(server);
+            // Disabled in v1.9.1: region unlocks are now triggered exclusively via Light Orb absorption
+            // RegionTriggerFramework.tickServer(server);
 
             if (serverTickCounter % 600 == 0) {
                 PrivateCodexStorage.saveAllDirty();
@@ -351,6 +370,7 @@ public final class WayfarerAtlasCommonMod implements ModInitializer {
                         notifyUnlocked(player, unlocked);
                         if (data.collectedCollectibles.size() > prevCollectibles) {
                             syncCatalogsToPlayer(player, data);
+                            broadcastSharedCollectiblesIfNew(server, player, data);
                         }
                         syncSummaryToPlayer(player, data);
                     }
@@ -614,7 +634,27 @@ public final class WayfarerAtlasCommonMod implements ModInitializer {
         ServerPlayNetworking.send(player, WayfarerPackets.S2C_ENTRY_BODY, out);
     }
 
+    public static void broadcastSharedCollectiblesIfNew(MinecraftServer server, ServerPlayer finder, PlayerCodexData finderData) {
+        if (finderData == null) return;
+        Set<String> newlyShared = PrivateCodexStorage.mergeIntoSharedCollectibles(finderData.collectedCollectibles);
+        if (newlyShared.isEmpty() || server == null) return;
+        String finderName = finder != null ? finder.getName().getString() : "旅者";
+        for (ServerPlayer other : server.getPlayerList().getPlayers()) {
+            if (finder != null && other.getUUID().equals(finder.getUUID())) continue;
+            PlayerCodexData otherData = PrivateCodexStorage.get(other.getUUID());
+            PrivateCodexStorage.syncSharedInto(otherData);
+            PrivateCodexStorage.markDirty(other.getUUID());
+            syncCatalogsToPlayer(other, otherData);
+            syncSummaryToPlayer(other, otherData);
+            other.displayClientMessage(
+                Component.literal("§b✦ §f" + finderName + " §7收录了 §e" + newlyShared.size() + " §7件新收集物（已全服共享同步）"),
+                false
+            );
+        }
+    }
+
     public static void syncSummaryToPlayer(ServerPlayer player, PlayerCodexData data) {
+        PrivateCodexStorage.syncSharedInto(data);
         FriendlyByteBuf buf = PacketByteBufs.create();
         buf.writeUtf(GSON.toJson(data.toClientSummary()), 262144);
         ServerPlayNetworking.send(player, WayfarerPackets.S2C_SYNC_SUMMARY, buf);

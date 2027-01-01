@@ -101,6 +101,9 @@ public abstract class MapLevelMixin implements MapLevelBridge {
     @Unique
     private int der$safetyCheckTick;
 
+    @Unique
+    private long der$lastMaskVersion = -1L;
+
     @Override
     public void der$refreshSavedTiles(Collection<TileKey> keys) {
         if (keys == null || keys.isEmpty()) {
@@ -137,18 +140,26 @@ public abstract class MapLevelMixin implements MapLevelBridge {
             return;
         }
 
-        // While a regional cloud-retreat animation is playing, bump coverageVersion each tick
-        // so Diorama's native procedural cloud shader rebuilds its mask smoothly every frame.
+        // While a regional cloud-retreat animation is playing, OR whenever explored chunks / unlocked
+        // regions change, bump coverageVersion so our independent logical cloud mask refreshes immediately!
         if (dev.wayfareratlas.cinematic.MapRevealOverlayRenderer.hasActiveReveal()) {
             this.coverageVersion++;
+        } else {
+            dev.wayfareratlas.region.ExploredChunkStore exp = dev.wayfareratlas.region.ExploredChunkStore.active();
+            if (exp != null) {
+                long mv = exp.maskVersion();
+                if (mv != this.der$lastMaskVersion) {
+                    this.der$lastMaskVersion = mv;
+                    this.coverageVersion++;
+                }
+            }
         }
 
         if (this.der$resetRequested) {
             this.der$resetRequested = false;
             this.der$prewarmedStore = null;
             this.der$prewarmQueue.clear();
-            AtlasTilePolicy.invalidatePinnedHdCache();
-            // Drop existing tile textures so new compression / LOD settings take effect immediately.
+            // Drop existing tile textures so new theme / compression / base-LOD settings take effect immediately.
             for (MapTile tile : this.tiles.values()) {
                 ((MapTileAccessor) (Object) tile).der$close();
             }
@@ -172,10 +183,10 @@ public abstract class MapLevelMixin implements MapLevelBridge {
             return;
         }
 
-        int pinMinLod = AtlasTilePolicy.effectivePinMinLod();
-        if (s != this.der$prewarmedStore || pinMinLod != this.der$prewarmedMinLod) {
+        int baseLod = AtlasTilePolicy.overviewBaseLod();
+        if (s != this.der$prewarmedStore || baseLod != this.der$prewarmedMinLod) {
             this.der$prewarmedStore = s;
-            this.der$prewarmedMinLod = pinMinLod;
+            this.der$prewarmedMinLod = baseLod;
             this.der$prewarmQueue.clear();
 
             int forced = AtlasTilePolicy.forcedLod();
@@ -189,34 +200,20 @@ public abstract class MapLevelMixin implements MapLevelBridge {
                     }
                 }
             } else {
-                // Phase 1: Prewarm ALL saved surface tiles at LOD >= pinnedMinLod (coarsest -> finest).
-                for (int lod = TileKey.MAX_LOD; lod >= pinMinLod; lod--) {
+                // Phase 1: Permanently prewarm & pin base map tiers (baseLod..11) — safely sealed under logical cloud mask!
+                for (int lod = TileKey.MAX_LOD; lod >= baseLod; lod--) {
                     Set<TileKey> saved = s.saved(lod);
                     if (saved == null || saved.isEmpty()) {
                         continue;
                     }
                     for (TileKey key : saved) {
-                        if (!key.isCave() && AtlasTilePolicy.isAllowedByExploration(key, this.minY, this.maxY)) {
+                        if (!key.isCave()) {
                             this.der$prewarmQueue.addLast(key);
                         }
                     }
                 }
 
-                // Phase 2: Warm P1 per-region persistent HD pinned tiles (if configured & explored)
-                net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
-                String curDim = mc != null && mc.level != null
-                    ? mc.level.dimension().location().toString()
-                    : "minecraft:overworld";
-                Set<TileKey> hdKeys = AtlasTilePolicy.pinnedHdTileKeys(curDim, this.minY, this.maxY);
-                if (!hdKeys.isEmpty()) {
-                    for (TileKey hk : hdKeys) {
-                        if (AtlasTilePolicy.isAllowedByExploration(hk, this.minY, this.maxY)) {
-                            this.der$prewarmQueue.addLast(hk);
-                        }
-                    }
-                }
-
-                // Phase 3: Warm a tiny 3x3 LOD 0 ring immediately around the player so local view is crisp at spawn.
+                // Phase 2: Warm a tiny 3x3 LOD 0 ring immediately around the player so local walked area is crisp on join.
                 Entity viewer = MapSession.viewer();
                 if (viewer != null) {
                     int centerTu = (int) Math.floor(Projection.u(viewer.getX(), viewer.getZ()) / Projection.TILE_UNITS);

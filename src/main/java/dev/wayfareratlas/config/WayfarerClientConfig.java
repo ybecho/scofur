@@ -26,9 +26,6 @@ public final class WayfarerClientConfig {
     public static final int MAX_HEATMAP_OPACITY = 90;
     public static final int HEATMAP_OPACITY_STEP = 5;
 
-    public static final int MIN_PINNED_LOD = 2;
-    public static final int MAX_PINNED_LOD = 11;
-
     public static final int MIN_STREAMING_TILES = 64;
     public static final int MAX_STREAMING_TILES = 2048;
     public static final int STREAMING_TILES_STEP = 64;
@@ -51,7 +48,6 @@ public final class WayfarerClientConfig {
 
     // --- Tiered LOD Caching & GPU Compression (Map Backend) ---
     public boolean cacheOptimizeEnabled = true;
-    public int pinnedMinLod = 3;
     public int maxStreamingTiles = 256;
     public boolean gpuTextureCompression = false;
     public boolean gpuCompressOverviewOnly = true;
@@ -106,29 +102,6 @@ public final class WayfarerClientConfig {
     public boolean customMapButtonLayout = true;
     public Map<String, MapButtonSlot> mapButtons = defaultMapButtons();
 
-    // --- P1 Per-Region Persistent High-Res Pinning (regionId -> 0|1|2, absent/-1 = inherit) ---
-    public Map<String, Integer> persistentHdRegions = new LinkedHashMap<>();
-
-    public int effectiveRegionPinLod(String regionId, int jsonDefault) {
-        if (this.persistentHdRegions != null && regionId != null && this.persistentHdRegions.containsKey(regionId)) {
-            Integer v = this.persistentHdRegions.get(regionId);
-            return v == null ? -1 : Math.max(-1, Math.min(2, v));
-        }
-        return jsonDefault < 0 ? -1 : Math.min(2, jsonDefault);
-    }
-
-    public void setRegionPinLod(String regionId, int lod) {
-        if (regionId == null || regionId.isBlank()) return;
-        if (this.persistentHdRegions == null) {
-            this.persistentHdRegions = new LinkedHashMap<>();
-        }
-        if (lod < 0) {
-            this.persistentHdRegions.remove(regionId);
-        } else {
-            this.persistentHdRegions.put(regionId, Math.min(2, lod));
-        }
-    }
-
     public static final class MapButtonSlot {
         public boolean visible;
         /** "RIGHT" (bottom-right grid) or "LEFT" (bottom-left grid). */
@@ -168,9 +141,6 @@ public final class WayfarerClientConfig {
     }
 
     public MapButtonSlot buttonSlot(String id) {
-        if (this.persistentHdRegions == null) {
-            this.persistentHdRegions = new LinkedHashMap<>();
-        }
         if (this.mapButtons == null) {
             this.mapButtons = defaultMapButtons();
         }
@@ -212,18 +182,17 @@ public final class WayfarerClientConfig {
                 this.customMapButtonLayout = def.customMapButtonLayout;
                 this.mapButtons = defaultMapButtons();
             }
-            case 2 -> { // Dev & PC VRAM (Tab 2 in v1.7.0)
+            case 2 -> { // Dev & PC VRAM
                 this.devDisableFog = false;
                 this.devForcedLod = -1;
                 this.unlockCinematicEnabled = def.unlockCinematicEnabled;
                 this.interceptFirstFunctionWarp = def.interceptFirstFunctionWarp;
                 this.cacheOptimizeEnabled = def.cacheOptimizeEnabled;
-                this.pinnedMinLod = def.pinnedMinLod;
                 this.maxStreamingTiles = def.maxStreamingTiles;
                 this.gpuTextureCompression = def.gpuTextureCompression;
                 this.gpuCompressOverviewOnly = def.gpuCompressOverviewOnly;
                 this.autoSafetyGuard = def.autoSafetyGuard;
-                this.persistentHdRegions = new LinkedHashMap<>();
+                this.packerThreads = def.packerThreads;
             }
             default -> {}
         }
@@ -268,18 +237,16 @@ public final class WayfarerClientConfig {
     public void clamp() {
         this.radiusChunks = Math.max(MIN_RADIUS_CHUNKS, Math.min(MAX_RADIUS_CHUNKS, this.radiusChunks));
         this.heatmapOpacity = Math.max(MIN_HEATMAP_OPACITY, Math.min(MAX_HEATMAP_OPACITY, this.heatmapOpacity));
-        this.pinnedMinLod = Math.max(MIN_PINNED_LOD, Math.min(MAX_PINNED_LOD, this.pinnedMinLod));
+        this.packBaseMapLod = Math.max(1, Math.min(3, this.packBaseMapLod));
         this.maxStreamingTiles = Math.max(MIN_STREAMING_TILES, Math.min(MAX_STREAMING_TILES, this.maxStreamingTiles));
         this.heatmapResolution = this.heatmapResolution >= 256 ? 256 : 128;
         if (this.devForcedLod < -1) this.devForcedLod = -1;
         else if (this.devForcedLod > 11) this.devForcedLod = 11;
+        if (this.mapTheme == null || this.mapTheme.isBlank()) this.mapTheme = "VANILLA";
         if (this.uncompletedSpoilerMode == null) this.uncompletedSpoilerMode = "NONE";
         if (this.coordinateDisplayMode == null) this.coordinateDisplayMode = "HIDDEN";
         if (this.codexBookNames == null || this.codexBookNames.isEmpty()) {
             this.codexBookNames = new ArrayList<>(List.of("Wayfarer's Codex", "旅者行记"));
-        }
-        if (this.persistentHdRegions == null) {
-            this.persistentHdRegions = new LinkedHashMap<>();
         }
         if (this.mapButtons == null) {
             this.mapButtons = defaultMapButtons();

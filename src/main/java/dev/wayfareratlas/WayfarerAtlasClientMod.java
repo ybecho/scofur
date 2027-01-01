@@ -6,6 +6,7 @@ import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import dev.wayfareratlas.api.MapBackend;
 import dev.wayfareratlas.api.MapBackendRegistry;
+import dev.wayfareratlas.cinematic.RegionOrbController;
 import dev.wayfareratlas.cinematic.UnlockCinematicController;
 import dev.wayfareratlas.cinematic.WorldBeamRenderer;
 import dev.wayfareratlas.codex.CatalogLoader;
@@ -43,6 +44,7 @@ import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.fabricmc.loader.api.FabricLoader;
@@ -269,6 +271,7 @@ public final class WayfarerAtlasClientMod implements ClientModInitializer {
 
     private void registerClientEvents() {
         WorldRenderEvents.AFTER_TRANSLUCENT.register(WorldBeamRenderer::render);
+        WorldRenderEvents.AFTER_TRANSLUCENT.register(RegionOrbController::renderWorld);
 
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) ->
             client.execute(() -> {
@@ -282,6 +285,7 @@ public final class WayfarerAtlasClientMod implements ClientModInitializer {
 
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             UnlockCinematicController.cancel();
+            RegionOrbController.cancel();
             serverHasMod = false;
             serverCodexEnabled = false;
             serverLoreRadarEnabled = false;
@@ -296,18 +300,31 @@ public final class WayfarerAtlasClientMod implements ClientModInitializer {
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             UnlockCinematicController.tickClient();
+            RegionOrbController.tickClient(client);
             while (openCodexKey.consumeClick()) {
                 openCodex(client);
             }
             spawnRadarGuidingParticles(client);
         });
 
+        UseBlockCallback.EVENT.register((player, level, hand, hitResult) -> {
+            if (level.isClientSide && RegionOrbController.tryInteractRightClick(Minecraft.getInstance())) {
+                return net.minecraft.world.InteractionResult.SUCCESS;
+            }
+            return net.minecraft.world.InteractionResult.PASS;
+        });
+
         UseItemCallback.EVENT.register((player, level, hand) -> {
-            if (level.isClientSide && serverCodexEnabled) {
-                ItemStack stack = player.getItemInHand(hand);
-                if (stack.is(WayfarerAtlasCommonMod.WAYFARER_CODEX_ITEM) || isCodexTriggerBook(stack)) {
-                    openCodex(Minecraft.getInstance());
-                    return InteractionResultHolder.success(stack);
+            if (level.isClientSide) {
+                if (RegionOrbController.tryInteractRightClick(Minecraft.getInstance())) {
+                    return InteractionResultHolder.success(player.getItemInHand(hand));
+                }
+                if (serverCodexEnabled) {
+                    ItemStack stack = player.getItemInHand(hand);
+                    if (stack.is(WayfarerAtlasCommonMod.WAYFARER_CODEX_ITEM) || isCodexTriggerBook(stack)) {
+                        openCodex(Minecraft.getInstance());
+                        return InteractionResultHolder.success(stack);
+                    }
                 }
             }
             return InteractionResultHolder.pass(player.getItemInHand(hand));
@@ -318,6 +335,7 @@ public final class WayfarerAtlasClientMod implements ClientModInitializer {
         HudRenderCallback.EVENT.register((ctx, tickDelta) -> {
             Minecraft client = Minecraft.getInstance();
             if (client.player == null || client.options.hideGui) return;
+            RegionOrbController.renderHudPrompt(ctx, client);
 
             int screenW = client.getWindow().getGuiScaledWidth();
             int hudY = 8;
@@ -463,14 +481,14 @@ public final class WayfarerAtlasClientMod implements ClientModInitializer {
                         return 1;
                     })))
                 .then(ClientCommandManager.literal("lod")
-                    .then(ClientCommandManager.argument("minLod",
-                            IntegerArgumentType.integer(WayfarerClientConfig.MIN_PINNED_LOD, WayfarerClientConfig.MAX_PINNED_LOD))
+                    .then(ClientCommandManager.argument("baseLod",
+                            IntegerArgumentType.integer(1, 3))
                         .executes(ctx -> {
-                            int lod = IntegerArgumentType.getInteger(ctx, "minLod");
-                            WayfarerClientConfig.get().pinnedMinLod = lod;
+                            int lod = IntegerArgumentType.getInteger(ctx, "baseLod");
+                            WayfarerClientConfig.get().packBaseMapLod = lod;
                             WayfarerClientConfig.save();
                             MapBackendRegistry.active().applyCacheSettingsNow();
-                            ctx.getSource().sendFeedback(Component.literal("[Wayfarer Atlas] Pinned overview LOD set to " + lod + "..11"));
+                            ctx.getSource().sendFeedback(Component.literal("[Wayfarer Atlas] Base map LOD set to LOD " + lod));
                             return 1;
                         })))
                 .then(ClientCommandManager.literal("heatmap")

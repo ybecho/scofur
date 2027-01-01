@@ -6,6 +6,7 @@ import dev.diorama.Projection;
 import dev.diorama.bake.TileKey;
 import dev.wayfareratlas.backend.diorama.AtlasTilePolicy;
 import dev.wayfareratlas.backend.diorama.HeatmapCache;
+import dev.wayfareratlas.backend.diorama.NativePrebakePacker;
 import dev.wayfareratlas.cinematic.MapRevealOverlayRenderer;
 import dev.wayfareratlas.config.MapThemeStyle;
 import dev.wayfareratlas.config.WayfarerClientConfig;
@@ -44,9 +45,16 @@ public abstract class MapViewportMixin {
     private int[] maskPixels;
 
     /**
-     * Takes over Diorama's native procedural cloud fog mask right before it is finalized &amp;
-     * uploaded to the GPU cloud shader, so the REAL volumetric drifting clouds part radially
-     * from the unlocked tower outward until they merge smoothly into the exact region boundary!
+     * COMPLETELY TAKES OVER Diorama's fog mask ({@code maskPixels[]}) as an independent,
+     * LOD-invariant logical layer driven solely by:
+     * <ol>
+     *   <li>Walked exploration chunks ({@link ExploredChunkStore})</li>
+     *   <li>Unlocked region polygons + 32-block smooth feathering (when base map tiles exist in pack or VRAM)</li>
+     *   <li>Active tower-unlock radial cloud-retreat cinematic ({@link MapRevealOverlayRenderer})</li>
+     * </ol>
+     * Because this mask never depends on which LOD tile is loaded at the current zoom level,
+     * zooming in/out NEVER causes inconsistent clouds ("cloud here zoomed in, clear zoomed out"),
+     * and locked/unexplored areas are 100% sealed even if base tiles or offline LOD 0 exist on disk.
      */
     @Inject(
         method = "buildMask",
@@ -58,7 +66,7 @@ public abstract class MapViewportMixin {
         remap = false,
         require = 0
     )
-    private void wa$applyNativeCloudRevealMask(
+    private void wa$applyIndependentLogicalCloudMask(
         MapLevel level,
         MapViewport.View view,
         double originU,
@@ -72,7 +80,8 @@ public abstract class MapViewportMixin {
         if (view == null || view.layer() != TileKey.SURFACE || this.maskPixels == null) {
             return;
         }
-        if (AtlasTilePolicy.isFogDisabled()) {
+        WayfarerClientConfig cfg = WayfarerClientConfig.get();
+        if (!cfg.enabled || AtlasTilePolicy.isFogDisabled()) {
             return;
         }
         int maskSize = (int) Math.round(Math.sqrt(this.maskPixels.length));
@@ -80,90 +89,85 @@ public abstract class MapViewportMixin {
             return;
         }
 
-        // 1. Top-Down overview coverage union: when zoomed into LOD 0/1/2, a sparse fine tile
-        //    around the player's walked path has coverage=0 outside the walked chunks, which
-        //    otherwise makes Diorama paint a white cloud square over the unlocked LOD 3 region.
-        //    Unioning with the pinned overview base (LOD 3) keeps terrain and fog 100% in sync!
-        int curLod = MapViewport.lodFor(level, view);
-        int baseLod = AtlasTilePolicy.overviewBaseLod();
-        if (curLod < baseLod && AtlasTilePolicy.forcedLod() < 0) {
-            Minecraft mc = Minecraft.getInstance();
-            String dim = mc != null && mc.level != null ? mc.level.dimension().location().toString() : "minecraft:overworld";
-            RegionGridIndex regionIndex = RegionRegistry.indexFor(dim);
-            ExploredChunkStore explored = ExploredChunkStore.active();
-            Facing facing = Projection.facing();
-            boolean gateRegions = WayfarerClientConfig.get().regionSystemEnabled && !regionIndex.isEmpty() && explored != null;
+        Minecraft mc = Minecraft.getInstance();
+        String dim = (mc != null && mc.level != null) ? mc.level.dimension().location().toString() : "minecraft:overworld";
+        ExploredChunkStore explored = ExploredChunkStore.active();
+        RegionGridIndex regionIndex = RegionRegistry.indexFor(dim);
+        Facing facing = Projection.facing();
 
-            double baseUnits = (double) Projection.TILE_UNITS * (1 << baseLod);
-            double baseCell = baseUnits / Projection.COVERAGE_CELLS;
-            int lastTu = Integer.MIN_VALUE;
-            int lastTv = Integer.MIN_VALUE;
-            MapTile baseTile = null;
-            for (int j = 0; j < maskSize; j++) {
-                double v = originV + (j + 0.5) * texel;
-                int btv = (int) Math.floor(v / baseUnits);
-                int cellY = Math.max(0, Math.min(Projection.COVERAGE_CELLS - 1, (int) ((v - btv * baseUnits) / baseCell)));
-                int tz = gateRegions ? (int) Math.floor(Projection.zAt(v, 68.0)) : 0;
-                int rowOff = j * maskSize;
-                for (int i = 0; i < maskSize; i++) {
-                    int idx = rowOff + i;
-                    int cur = this.maskPixels[idx] & 0xFF;
-                    if (cur >= 255) {
-                        continue;
-                    }
-                    double u = originU + (i + 0.5) * texel;
-                    int btu = (int) Math.floor(u / baseUnits);
-                    if (btu != lastTu || btv != lastTv) {
-                        baseTile = level.peek(new TileKey(TileKey.SURFACE, btu, btv, baseLod));
-                        lastTu = btu;
-                        lastTv = btv;
-                    }
-                    if (baseTile != null && baseTile.hasCoverage()) {
-                        int cellX = Math.max(0, Math.min(Projection.COVERAGE_CELLS - 1, (int) ((u - btu * baseUnits) / baseCell)));
-                        int baseCov = Math.round(baseTile.coverage(cellX, cellY) * 255.0F);
-                        if (baseCov > cur) {
-                            // Double-lock gate: never leak locked region base tiles if dirty tiles exist on disk
-                            if (gateRegions) {
-                                int tx = (int) Math.floor(u);
-                                int wx = facing.worldBlockX(tx, tz);
-                                int wz = facing.worldBlockZ(tx, tz);
-                                RegionGridIndex.CompiledRegion reg = regionIndex.regionAtBlock(wx, wz);
-                                if (reg != null && !explored.isRegionUnlocked(reg.definition().id)
-                                    && !explored.isExplored(wx >> 4, wz >> 4)) {
-                                    continue;
-                                }
-                            }
-                            this.maskPixels[idx] = 0xFF000000 | Math.min(255, baseCov);
-                        }
-                    }
+        java.util.List<RegionGridIndex.CompiledRegion> unlockedRegions = java.util.List.of();
+        if (cfg.regionSystemEnabled && !regionIndex.isEmpty() && explored != null) {
+            java.util.Set<String> ids = explored.unlockedRegionsSnapshot();
+            if (!ids.isEmpty()) {
+                java.util.ArrayList<RegionGridIndex.CompiledRegion> list = new java.util.ArrayList<>(ids.size());
+                for (String id : ids) {
+                    RegionGridIndex.CompiledRegion cr = regionIndex.get(id);
+                    if (cr != null) list.add(cr);
                 }
+                unlockedRegions = list;
             }
         }
 
-        // 2. Active regional tower cloud-retreat animation modulation
-        if (!MapRevealOverlayRenderer.hasActiveReveal()) {
-            return;
-        }
-        Minecraft mc = Minecraft.getInstance();
-        String dim = mc != null && mc.level != null ? mc.level.dimension().location().toString() : "minecraft:overworld";
-        Facing facing = Projection.facing();
+        boolean hasUnlocked = !unlockedRegions.isEmpty();
+        double featherBlocks = cfg.smoothRegionBorderMask
+            ? (regionIndex != null ? regionIndex.outwardFeatherBlocks() : 32.0)
+            : 0.0;
+        int baseLod = AtlasTilePolicy.overviewBaseLod();
+        double baseUnits = (double) Projection.TILE_UNITS * (1 << baseLod);
+        boolean hasPackBase = !NativePrebakePacker.packBaseTiles(dim, baseLod).isEmpty();
+        boolean hasReveal = MapRevealOverlayRenderer.hasActiveReveal();
+        double refY = (mc != null && mc.player != null && texel < 8.0) ? mc.player.getY() : 68.0;
+
+        int lastBtu = Integer.MIN_VALUE;
+        int lastBtv = Integer.MIN_VALUE;
+        boolean lastTileReady = false;
+
         for (int j = 0; j < maskSize; j++) {
             double v = originV + (j + 0.5) * texel;
-            int tz = (int) Math.floor(Projection.zAt(v, 68.0));
+            int tz = (int) Math.floor(Projection.zAt(v, refY));
+            int btv = (int) Math.floor(v / baseUnits);
             int rowOff = j * maskSize;
             for (int i = 0; i < maskSize; i++) {
-                int idx = rowOff + i;
-                int cur = this.maskPixels[idx] & 0xFF;
-                if (cur == 0) {
-                    continue;
+                double u = originU + (i + 0.5) * texel;
+                int tx = (int) Math.floor(u);
+                int wx = facing.worldBlockX(tx, tz);
+                int wz = facing.worldBlockZ(tx, tz);
+
+                int known = 0;
+                // 1. Walked exploration chunks (always clear regardless of zoom / LOD)
+                if (explored != null && explored.isExplored(wx >> 4, wz >> 4)) {
+                    known = 255;
                 }
-                int tx = (int) Math.floor(originU + (i + 0.5) * texel);
-                double wx = facing.worldBlockX(tx, tz) + 0.5;
-                double wz = facing.worldBlockZ(tx, tz) + 0.5;
-                float clear = MapRevealOverlayRenderer.sampleCloudClearFactor(dim, wx, wz);
-                if (clear < 0.999F) {
-                    this.maskPixels[idx] = 0xFF000000 | Math.round(cur * clear);
+
+                // 2. Unlocked region polygons + 32-block smooth feathering (only where base tile exists -> zero grey canvas!)
+                if (known < 255 && hasUnlocked) {
+                    double weight = regionIndex.sampleCombinedFeatherWeight(unlockedRegions, wx + 0.5, wz + 0.5, featherBlocks);
+                    if (weight > 0.004) {
+                        int btu = (int) Math.floor(u / baseUnits);
+                        if (btu != lastBtu || btv != lastBtv) {
+                            lastBtu = btu;
+                            lastBtv = btv;
+                            lastTileReady = (hasPackBase && NativePrebakePacker.hasPackBaseTile(dim, baseLod, btu, btv))
+                                || level.peek(new TileKey(TileKey.SURFACE, btu, btv, baseLod)) != null;
+                        }
+                        if (lastTileReady) {
+                            int regKnown = weight >= 0.996 ? 255 : (int) Math.round(weight * 255.0);
+                            if (regKnown > known) {
+                                known = regKnown;
+                            }
+                        }
+                    }
                 }
+
+                // 3. Active regional unlock radial cloud-retreat animation
+                if (known > 0 && hasReveal) {
+                    float clear = MapRevealOverlayRenderer.sampleCloudClearFactor(dim, wx + 0.5, wz + 0.5);
+                    if (clear < 0.999F) {
+                        known = Math.round(known * clear);
+                    }
+                }
+
+                this.maskPixels[rowOff + i] = 0xFF000000 | known;
             }
         }
     }

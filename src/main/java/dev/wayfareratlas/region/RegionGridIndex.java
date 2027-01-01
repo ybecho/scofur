@@ -32,6 +32,20 @@ public final class RegionGridIndex {
         int maxBlockZ,
         BlockPos effectiveAnchor
     ) {
+        /** World coordinate where the interactive Light Orb / trigger resides (defaults to effectiveAnchor). */
+        public BlockPos effectiveOrbPos() {
+            return this.definition != null && this.definition.orbPos != null
+                ? this.definition.orbPos
+                : this.effectiveAnchor;
+        }
+
+        /** World coordinate where the 3D unlock light beam &amp; orbital camera center (defaults to effectiveAnchor). */
+        public BlockPos effectiveCinematicAnchor() {
+            return this.definition != null && this.definition.cinematicAnchor != null
+                ? this.definition.cinematicAnchor
+                : this.effectiveAnchor;
+        }
+
         public double centerBlockX() {
             return (this.minBlockX + this.maxBlockX) * 0.5;
         }

@@ -194,7 +194,27 @@ public abstract class MapSessionMixin {
             dev.wayfareratlas.pins.JsonPinRegistry.reload(worldSaveDir);
             dev.wayfareratlas.pins.ExternalIconLoader.reload(worldSaveDir);
             if (this.level != null) {
-                ClientNetworkState.applyPendingSyncToStore(this.level.dimension().location().toString(), store);
+                String dim = this.level.dimension().location().toString();
+                ClientNetworkState.applyPendingSyncToStore(dim, store);
+                NativePrebakePacker.refreshPackTileIndex(worldSaveDir, dim);
+                // Auto-merge base map tiles for any already-unlocked regions (handles late-installed map packs!)
+                TileStore liveStore = this.map.savedMap();
+                RegionGridIndex idx = RegionRegistry.indexFor(dim);
+                if (liveStore != null && !idx.isEmpty()) {
+                    java.util.List<RegionGridIndex.CompiledRegion> unlocked = new java.util.ArrayList<>();
+                    for (String id : store.unlockedRegionsSnapshot()) {
+                        RegionGridIndex.CompiledRegion cr = idx.get(id);
+                        if (cr != null) unlocked.add(cr);
+                    }
+                    int baseLod = dev.wayfareratlas.backend.diorama.AtlasTilePolicy.overviewBaseLod();
+                    if (!unlocked.isEmpty() && !NativePrebakePacker.packBaseTiles(dim, baseLod).isEmpty()) {
+                        for (RegionGridIndex.CompiledRegion reg : unlocked) {
+                            dev.wayfareratlas.backend.diorama.PrebakedTileMerger.mergeRegionFromPackAsync(
+                                this.map, liveStore, worldSaveDir, dim, idx, reg, unlocked, baseLod
+                            );
+                        }
+                    }
+                }
             }
         }
 
@@ -218,14 +238,15 @@ public abstract class MapSessionMixin {
                 }
             }
 
-            // Fallback client-side trigger evaluation ONLY when connected to a remote unmodded vanilla server
-            // (in singleplayer and on modded servers, RegionTriggerFramework.tickServer runs authoritatively).
+            // Disabled in v1.9.1: region unlocks are now triggered exclusively via Light Orb absorption
+            /*
             if (!mc.isPaused()
                 && mc.getSingleplayerServer() == null
                 && !ClientNetworkState.isConnectedToModdedServer()
                 && viewer instanceof Player player) {
                 RegionTriggerFramework.tickClient(this.level, player);
             }
+            */
         }
 
         if (this.ticks % 600 == 0) {
