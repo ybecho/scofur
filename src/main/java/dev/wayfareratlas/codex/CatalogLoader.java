@@ -148,7 +148,7 @@ public final class CatalogLoader {
         public String title;
         public String shrineLocation;
         public int maxLevel = 4;
-        public int accentColor = 0xFF7BE8FF;
+        public long accentColor = 0xFF7BE8FFL;
         public String likedOfferings = "";
         public String lovedOfferings = "";
         public String adoredOfferings = "";

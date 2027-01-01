@@ -29,6 +29,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Draws the 3D terrain-hugging chunk dwell-time heatmap overlay on top of visible Diorama tiles
@@ -205,14 +206,35 @@ public abstract class MapViewportMixin {
     }
 
     /**
-     * Under Top-Down rendering, a partially-explored LOD 0/1/2 tile has transparent pixels around
-     * the player's walked path, which normally exposes the empty grey canvas because Diorama stops
-     * climbing to parent LODs once any finer tile exists. Drawing the pinned overview base (e.g.
-     * LOD 3) first as an underlay ensures HD exploration seamlessly overlays the overview with
+     * Locks Diorama's zoom-driven LOD selector to {@link AtlasTilePolicy#overviewBaseLod()} for the
+     * surface map so zooming in/out NEVER switches to incomplete real-time LOD 1/2 tiles (which punch
+     * grey rectangular holes in the base map) or missing/corrupted LOD 4+ overview tiles.
+     * High-res walked LOD 0 tiles are composited cleanly on top via alpha blending in
+     * {@link #wa$drawWalkedHdOverlay}.
+     */
+    @Inject(method = "lodFor", at = @At("RETURN"), cancellable = true, remap = false)
+    private static void wa$lockZoomLodToBase(
+        MapLevel level,
+        MapViewport.View view,
+        CallbackInfoReturnable<Integer> cir
+    ) {
+        if (view == null || view.layer() != TileKey.SURFACE) {
+            return;
+        }
+        if (!WayfarerClientConfig.get().enabled) {
+            return;
+        }
+        cir.setReturnValue(AtlasTilePolicy.overviewBaseLod());
+    }
+
+    /**
+     * Composites walked real-time {@code LOD 0} high-resolution tiles cleanly ON TOP of the complete
+     * {@code baseLod} base map when zoomed in, using explicit alpha blending so unexplored pixels
+     * ({@code alpha == 0}) remain 100% transparent and reveal the intact base map underneath with
      * zero grey rectangular cutouts.
      */
-    @Inject(method = "drawTiles", at = @At("HEAD"))
-    private void wa$drawOverviewBaseUnderlay(
+    @Inject(method = "drawTiles", at = @At("TAIL"))
+    private void wa$drawWalkedHdOverlay(
         GuiGraphics graphics,
         MapLevel level,
         MapViewport.View view,
@@ -224,16 +246,19 @@ public abstract class MapViewportMixin {
         float night,
         CallbackInfo ci
     ) {
-        if (view == null || view.layer() != TileKey.SURFACE) {
+        if (view == null || view.layer() != TileKey.SURFACE || !WayfarerClientConfig.get().enabled) {
             return;
         }
-        int lod = MapViewport.lodFor(level, view);
-        int baseLod = AtlasTilePolicy.overviewBaseLod();
-        if (lod >= baseLod) {
+        // Only composite walked LOD 0 detail when zoomed in close enough for HD pixels to matter
+        if (view.zoom() < 0.25) {
+            return;
+        }
+        ExploredChunkStore explored = ExploredChunkStore.active();
+        if (explored == null || explored.isCompletelyUnexplored()) {
             return;
         }
 
-        double units = (double) Projection.TILE_UNITS * (1 << baseLod);
+        double units = (double) Projection.TILE_UNITS; // LOD 0
         double u0 = view.minU();
         double v0 = view.minV();
         double u1 = u0 + view.width() / view.zoom();
@@ -243,17 +268,28 @@ public abstract class MapViewportMixin {
         int tu1 = (int) Math.floor(u1 / units);
         int tv1 = (int) Math.floor(v1 / units);
 
+        // Safety guard against huge tile loops if zoom is somehow tiny
+        if ((long) (tu1 - tu0 + 1) * (long) (tv1 - tv0 + 1) > 400L) {
+            return;
+        }
+
         Sampling sampling = MapViewport.sampling(view);
         MapCanvas canvas = view.canvas(graphics);
         float size = (float) (units * view.zoom());
         Circle circle = view.round() ? Circle.in(view) : null;
         int tint = Math.round(this.opacity * 255) << 24 | 0xFFFFFF;
+        int minY = level.minY();
+        int maxY = level.maxY();
 
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
         for (int tu = tu0; tu <= tu1; tu++) {
             for (int tv = tv0; tv <= tv1; tv++) {
-                TileKey key = new TileKey(TileKey.SURFACE, tu, tv, baseLod);
-                // Actively request baseLod underlay via level.want() so it is ALWAYS loaded beneath finer LODs!
-                MapTile tile = level.want(key, 0.0);
+                TileKey key0 = new TileKey(TileKey.SURFACE, tu, tv, 0);
+                if (!AtlasTilePolicy.isAllowedByExploration(key0, minY, maxY)) {
+                    continue;
+                }
+                MapTile tile = level.want(key0, 0.0);
                 if (tile == null || tile.texture() == null) {
                     continue;
                 }

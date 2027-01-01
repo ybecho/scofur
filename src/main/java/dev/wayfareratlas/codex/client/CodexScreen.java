@@ -1091,10 +1091,10 @@ public class CodexScreen extends Screen {
         PlayerCodexData.ClientSummaryPayload summary = ClientCodexCache.getSummary();
         Map<String, PlayerCodexData.EntrySummary> unlockedMap = indexUnlockedEntries(summary);
 
-        // Top 4 Stat Cards
+        // Top 4 Stat Cards (adaptive height so all 4 regions below ALWAYS fit on compact mobile screens)
         int cardGap = 6;
         int cardW = (contentW - cardGap * 3) / 4;
-        int cardH = 44;
+        int cardH = Math.min(42, Math.max(32, contentH / 4));
         int cy = contentY;
 
         int totalTowers = ClientCodexCache.getTotalWaypoints();
@@ -1121,37 +1121,39 @@ public class CodexScreen extends Screen {
         }
 
         // Region Grid (Click any region -> Gaussian Blur Region Towers Modal)
-        int regY = cy + cardH + 8;
-        int regAreaH = contentH - cardH - 36;
+        int regY = cy + cardH + 6;
+        int regAreaH = Math.max(60, contentH - cardH - 34);
         UiStyle.drawHoloPanel(ctx, contentX, regY, contentW, regAreaH, 0x74081422, 0x99387FA6);
-        UiStyle.drawHoloSectionDivider(ctx, this.font, contentX + 8, regY + 6, contentW - 16,
+        UiStyle.drawHoloSectionDivider(ctx, this.font, contentX + 8, regY + 5, contentW - 16,
             "大区探索与传送塔", summary.visitedRegions.size(), Math.max(1, ClientCodexCache.getRegions().size()), 0x5FE8FF);
 
         List<CatalogLoader.RegionDef> regs = ClientCodexCache.getRegions();
         int rCols = 2;
-        int rGap = 6;
+        int rRows = Math.max(1, (regs.size() + rCols - 1) / rCols);
+        int rGap = regAreaH < 105 ? 4 : 6;
         int rW = (contentW - 16 - rGap) / rCols;
-        int rH = Math.max(32, (regAreaH - 28 - rGap) / Math.max(1, (regs.size() + 1) / 2));
-        rH = Math.min(52, rH);
+        int availH = Math.max(24, regAreaH - 24 - (rRows - 1) * rGap);
+        int rH = Math.max(22, Math.min(50, availH / rRows));
         for (int i = 0; i < regs.size(); i++) {
             CatalogLoader.RegionDef r = regs.get(i);
             if (r == null) continue;
             int col = i % rCols;
             int row = i / rCols;
             int rx = contentX + 8 + col * (rW + rGap);
-            int ry = regY + 22 + row * (rH + rGap);
-            if (ry + rH > regY + regAreaH - 4) break;
+            int ry = regY + 19 + row * (rH + rGap);
             boolean visited = summary.visitedRegions.contains(r.id);
             boolean hov = mouseX >= rx && mouseX < rx + rW && mouseY >= ry && mouseY < ry + rH;
             UiStyle.drawHoloPanel(ctx, rx, ry, rW, rH, hov ? 0xDD163850 : (visited ? 0xCC0E2236 : 0xAA0C1420),
                 hov ? 0xFF7CEEFF : (visited ? 0xAA46B4DC : 0x6630465E));
             UiStyle.drawRegionIcon(ctx, r.id, rx + 7, ry + (rH - 16) / 2, visited);
-            UiStyle.drawScaledString(ctx, this.font, r.name != null ? r.name : r.id, rx + 28, ry + 6, 1.05f, visited ? 0xFFF4FCFF : 0xFF8AA4BC);
+            int nameY = ry + Math.max(3, (rH - 19) / 2);
+            int subY = nameY + 11;
+            UiStyle.drawScaledString(ctx, this.font, r.name != null ? r.name : r.id, rx + 28, nameY, 1.02f, visited ? 0xFFF4FCFF : 0xFF8AA4BC);
             List<CatalogLoader.WaypointNodeDef> wps = ClientCodexCache.getWaypointsByRegion(r.id);
             int lit = 0;
             for (CatalogLoader.WaypointNodeDef w : wps) if (summary.unlockedTowers.contains(w.id)) lit++;
             String sub = "传送塔 " + lit + "/" + Math.max(r.totalTowers, wps.size()) + "  ·  点击查看";
-            UiStyle.drawScaledString(ctx, this.font, trimToWidth(sub, rW - 34), rx + 28, ry + 20, 0.80f, 0xFF7FBCD8);
+            UiStyle.drawScaledString(ctx, this.font, trimToWidth(sub, rW - 34), rx + 28, subY, 0.78f, 0xFF7FBCD8);
             overviewRegionRects.add(new int[]{rx, ry, rW, rH});
             overviewRegionIds.add(r.id);
         }
@@ -1207,7 +1209,7 @@ public class CodexScreen extends Screen {
             if (cy + rowH >= by && cy <= by + bh) {
                 int lv = summary.deityDevotion.getOrDefault(d.id, 0);
                 int maxLv = Math.max(1, d.maxLevel);
-                int acc = d.accentColor & 0xFFFFFF;
+                int acc = (int) d.accentColor & 0xFFFFFF;
                 UiStyle.drawHoloPanel(ctx, bx + 6, cy, bw - 12, rowH, 0x990D1D30, 0xAA000000 | acc);
                 ctx.fill(bx + 8, cy + 5, bx + 10, cy + rowH - 5, 0xFF000000 | acc);
                 String title = (d.name != null ? d.name : d.id) + (d.title != null && !d.title.isBlank() ? "  ·  " + d.title : "");

@@ -31,6 +31,44 @@ public abstract class TileStoreMixin {
     @Shadow(remap = false)
     public abstract TileStore.Saved readSaved(TileKey key);
 
+    /**
+     * Read-Only Pack Base Map Protection:
+     * For the active {@code baseLod} surface tier, if the loaded map pack contains the pristine
+     * pre-baked {@code .omt} tile, ALWAYS serve it directly from the read-only pack zip!
+     * This makes the base map 100% immune to Diorama overwriting disk {@code lod3/*.omt} tiles
+     * with partial walked-on tiles. Locked/unexplored areas remain strictly sealed by the
+     * independent logical cloud mask in {@code MapViewportMixin}.
+     */
+    @Inject(
+        method = "readSaved(Ldev/diorama/bake/TileKey;)Ldev/diorama/data/TileStore$Saved;",
+        at = @At("HEAD"),
+        cancellable = true,
+        remap = false
+    )
+    private void wa$serveReadOnlyPackBaseTile(
+        TileKey key,
+        CallbackInfoReturnable<TileStore.Saved> cir
+    ) {
+        if (NativePrebakePacker.isTempPackerStore(this.folder)) {
+            return;
+        }
+        if (key == null || key.isCave() || key.lod() != AtlasTilePolicy.overviewBaseLod()) {
+            return;
+        }
+        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+        String dim = (mc != null && mc.level != null) ? mc.level.dimension().location().toString() : "minecraft:overworld";
+        if (!NativePrebakePacker.hasPackBaseTile(dim, key.lod(), key.tileU(), key.tileV())) {
+            return;
+        }
+        java.nio.file.Path worldDir = (mc != null && mc.getSingleplayerServer() != null)
+            ? mc.getSingleplayerServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
+            : null;
+        TileStore.Saved fromPack = NativePrebakePacker.readPackTile(worldDir, dim, key);
+        if (fromPack != null && fromPack.pixels() != null) {
+            cir.setReturnValue(fromPack);
+        }
+    }
+
     @Inject(
         method = "shrinkChildren(Ldev/diorama/bake/TileKey;)Ldev/diorama/data/TileStore$Saved;",
         at = @At("HEAD"),
