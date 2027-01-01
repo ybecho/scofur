@@ -20,31 +20,37 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 
 /**
- * Floating Holographic Gyroscope Compass (HUD) + Clean 3D Target Beacon (World).
+ * Tetra-inspired Holographic Sonar Waveform Compass (HUD) + Clean 3D Target Crystal Beacon (World).
  *
  * <ul>
- *   <li><b>Auto-appear / auto-hide</b>: stays completely hidden when idle; smoothly fades in
+ *   <li><b>Auto-unfold / auto-hide</b>: completely hidden when idle; smoothly expands from center
  *       whenever a manual right-click navigation target OR Lore Radar signal is active.</li>
- *   <li><b>Gyroscope 3D Arrow (no clunky height text)</b>: rotates smoothly by relative yaw and
- *       tilts/shifts its inner gimbal ring by vertical pitch, morphing cleanly into an up/down
- *       gyro-pointer when standing directly beneath/above the target.</li>
- *   <li><b>GL4ES mobile-safe</b>: 100% pure {@code QUADS} with {@code RenderSystem.disableCull()}.</li>
+ *   <li><b>Lively Organic Waveform</b>: 37 thin holographic bars dancing with multi-frequency
+ *       harmonic rhythm, peaking smoothly at the exact target bearing.</li>
+ *   <li><b>Integrated Close-Range Gyroscope (&le; 24m)</b>: seamlessly fuses a mini tilted gimbal
+ *       ring and twin elevation chevrons right inside the wave crest, with continuous color blending
+ *       (gold above &harr; pure cyan level &harr; emerald-teal below).</li>
+ *   <li><b>Soft Connected Backdrop</b>: borderless translucent gradient plate linking the waveform
+ *       directly into the target label &amp; distance line.</li>
  * </ul>
  */
 public final class HoloGyroCompass {
-    private static float smoothAlpha = 0.0f;
+    private static final double GYRO_TRIGGER_DIST = 24.0;
+
+    private static float smoothUnfold = 0.0f;
+    private static float smoothCloseBlend = 0.0f;
     private static long lastFrameNs = 0L;
     private static String lastLabel = "";
     private static boolean lastIsNav = true;
+    private static double lastDist = 0.0;
     private static String lastDistText = "";
     private static float smoothYaw = 0.0f;
-    private static float smoothPitch = 0.0f;
-    private static boolean smoothVertical = false;
+    private static float smoothSinPitch = 0.0f;
     private static boolean hasInitAngles = false;
 
     private HoloGyroCompass() {}
 
-    /** Renders the floating top-center Holographic Gyroscope Compass when a target or radar signal is active. */
+    /** Renders the floating top-center Tetra-style Holographic Waveform Compass. */
     public static void renderHud(GuiGraphics ctx, Minecraft mc) {
         if (mc == null || mc.player == null || mc.level == null || mc.options.hideGui) {
             return;
@@ -57,13 +63,15 @@ public final class HoloGyroCompass {
         boolean radarActive = WayfarerAtlasClientMod.isRadarVisible();
         boolean wantVisible = navActive || radarActive;
 
-        float targetAlpha = wantVisible ? 1.0f : 0.0f;
-        float speed = wantVisible ? 5.5f : 3.8f;
-        smoothAlpha = Mth.clamp(smoothAlpha + (targetAlpha - smoothAlpha) * Math.min(1.0f, dt * speed), 0.0f, 1.0f);
-        if (smoothAlpha < 0.015f) {
+        float targetUnfold = wantVisible ? 1.0f : 0.0f;
+        float speed = wantVisible ? 5.2f : 4.0f;
+        smoothUnfold = Mth.clamp(smoothUnfold + (targetUnfold - smoothUnfold) * Math.min(1.0f, dt * speed), 0.0f, 1.0f);
+        if (smoothUnfold < 0.015f) {
             hasInitAngles = false;
+            smoothCloseBlend = 0.0f;
             return;
         }
+        float easeU = 1.0f - (1.0f - smoothUnfold) * (1.0f - smoothUnfold) * (1.0f - smoothUnfold);
 
         double dirX = 0.0, dirY = 0.0, dirZ = 0.0;
         boolean crossDim = false;
@@ -74,12 +82,14 @@ public final class HoloGyroCompass {
             String navDim = WayfarerAtlasClientMod.getNavDimension();
             if (navDim != null && !navDim.isBlank() && !navDim.equals(curDim)) {
                 crossDim = true;
+                lastDist = 999.0;
                 lastDistText = "其他维度";
             } else {
                 double dx = (WayfarerAtlasClientMod.getNavX() + 0.5) - mc.player.getX();
                 double dy = (WayfarerAtlasClientMod.getNavY() + 0.5) - (mc.player.getY() + 1.2);
                 double dz = (WayfarerAtlasClientMod.getNavZ() + 0.5) - mc.player.getZ();
                 double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+                lastDist = dist;
                 lastDistText = Math.max(1, (int) Math.round(dist)) + "m";
                 if (dist > 1e-4) {
                     dirX = dx / dist;
@@ -90,17 +100,14 @@ public final class HoloGyroCompass {
         } else if (radarActive) {
             lastIsNav = false;
             lastLabel = WayfarerAtlasClientMod.getRadarLabel();
-            lastDistText = Math.max(1, (int) Math.round(WayfarerAtlasClientMod.getRadarDist())) + "m";
+            lastDist = WayfarerAtlasClientMod.getRadarDist();
+            lastDistText = Math.max(1, (int) Math.round(lastDist)) + "m";
             dirX = WayfarerAtlasClientMod.getRadarDirX();
             dirY = WayfarerAtlasClientMod.getRadarDirY();
             dirZ = WayfarerAtlasClientMod.getRadarDirZ();
         }
 
-        // Compute relative yaw (0 = straight ahead, +PI/2 = right, -PI/2 = left) and vertical pitch
-        double horizLen = Math.hypot(dirX, dirZ);
-        float targetPitch = (float) Math.atan2(dirY, Math.max(1e-4, horizLen));
-        // Minecraft yaw: 0 = +Z (South), 90 = -X (West), 180 = -Z (North), -90 = +X (East)
-        // Forward vector = (-sin(yaw), cos(yaw)), Right vector = (-cos(yaw), -sin(yaw))
+        // Relative yaw (0 = straight ahead, +PI/2 = right, -PI/2 = left) & vertical sin(pitch)
         double yawRad = Math.toRadians(mc.player.getYRot());
         double fwdX = -Math.sin(yawRad);
         double fwdZ = Math.cos(yawRad);
@@ -108,154 +115,201 @@ public final class HoloGyroCompass {
         double rightZ = -Math.sin(yawRad);
         double relFwd = dirX * fwdX + dirZ * fwdZ;
         double relRight = dirX * rightX + dirZ * rightZ;
-        float targetRelYaw = (float) Math.atan2(relRight, relFwd);
+        float targetRelYaw = crossDim ? 0.0f : (float) Math.atan2(relRight, relFwd);
+        float targetSinPitch = crossDim ? 0.0f : Mth.clamp((float) dirY, -1.0f, 1.0f);
 
-        boolean verticalNow = !crossDim && horizLen < 0.22 && Math.abs(dirY) > 0.55;
-        smoothVertical = verticalNow;
+        float targetClose = (!crossDim && lastDist <= GYRO_TRIGGER_DIST) ? 1.0f : 0.0f;
+        smoothCloseBlend = Mth.clamp(smoothCloseBlend + (targetClose - smoothCloseBlend) * Math.min(1.0f, dt * 6.0f), 0.0f, 1.0f);
+
         if (!hasInitAngles) {
             smoothYaw = targetRelYaw;
-            smoothPitch = targetPitch;
+            smoothSinPitch = targetSinPitch;
             hasInitAngles = true;
         } else {
             float dYaw = targetRelYaw - smoothYaw;
             while (dYaw > (float) Math.PI) dYaw -= (float) (Math.PI * 2.0);
             while (dYaw < -(float) Math.PI) dYaw += (float) (Math.PI * 2.0);
-            float k = Math.min(1.0f, dt * 12.0f);
+            float k = Math.min(1.0f, dt * 13.0f);
             smoothYaw += dYaw * k;
-            smoothPitch += (targetPitch - smoothPitch) * k;
+            smoothSinPitch += (targetSinPitch - smoothSinPitch) * k;
         }
 
         Font font = mc.font;
         int screenW = mc.getWindow().getGuiScaledWidth();
-        MapThemeStyle theme = MapThemeStyle.current();
-        int accentRgb = lastIsNav ? (theme.accentRgb & 0xFFFFFF) : 0x56F2C4;
-        int secRgb = lastIsNav ? 0xF5CD5F : 0x76ECFF;
+        float cx = screenW * 0.5f;
+        float baseY = 23.0f;
 
-        String tag = lastIsNav ? "GYRO NAV // 目标导航" : "SIGNAL // 感应雷达";
-        String mainLine = (lastLabel == null || lastLabel.isBlank() ? "目标" : lastLabel) + "  ·  " + lastDistText;
-        int tagW = Math.round(font.width(tag) * 0.72f);
-        int mainW = Math.round(font.width(mainLine) * 0.94f);
-        int textW = Math.max(tagW, mainW);
+        // Compact mobile & desktop friendly 37-bar Tetra waveform
+        int numBars = 37;
+        float barW = 2.0f;
+        float stepX = 4.5f;
+        float totalW = (numBars - 1) * stepX; // ~162px wide
+        float startX = cx - totalW * 0.5f;
 
-        int dialSize = 24;
-        int pillW = Math.max(138, Math.min(256, dialSize + 18 + textW + 10));
-        int pillH = 28;
-        int px = (screenW - pillW) / 2;
-        int py = 8 - Math.round((1.0f - smoothAlpha) * 10.0f);
+        float targetNorm = Mth.clamp(smoothYaw / 1.15f, -0.92f, 0.92f);
+        float targetX = cx + targetNorm * (totalW * 0.5f);
 
-        int bgAlpha = Math.round(0xB8 * smoothAlpha);
-        int rimAlpha = Math.round(0xD8 * smoothAlpha);
-        int textAlpha = Math.round(0xFF * smoothAlpha);
-        if (textAlpha < 8) return;
+        // Continuous elevation color blending: level = pure cyan, above = warm gold, below = emerald-teal
+        int baseRgb = lastIsNav ? (MapThemeStyle.current().accentRgb & 0xFFFFFF) : 0x56E8D8;
+        int cyanRgb = 0x5CEAFF;
+        int goldRgb = 0xFFD660;
+        int tealRgb = 0x4EF8C6;
+        float elevStrength = Mth.clamp((Math.abs(smoothSinPitch) - 0.06f) / 0.72f, 0.0f, 1.0f) * smoothCloseBlend;
+        int peakRgb = lerpRgb(cyanRgb, smoothSinPitch >= 0.0f ? goldRgb : tealRgb, elevStrength);
 
-        // Translucent rounded holographic shell
-        UiStyle.fillRoundedRect(ctx, px, py, pillW, pillH, 6, (bgAlpha << 24) | (theme.shellBg & 0xFFFFFF));
-        UiStyle.outlineRoundedRect(ctx, px, py, pillW, pillH, 6, (rimAlpha << 24) | accentRgb);
+        String titleStr = (lastLabel == null || lastLabel.isBlank()) ? "目标" : lastLabel;
+        String infoText = titleStr + "  ·  " + lastDistText;
+        float infoScale = 0.86f;
+        int infoW = Math.round(font.width(infoText) * infoScale);
 
-        // Left Gyroscope Dial (GPU batched single drawcall)
-        float cx = px + 16.0f;
-        float cy = py + pillH * 0.5f;
-        double timeSec = nowNs * 1.0e-9;
-        drawGyroDial(ctx, cx, cy, smoothYaw, smoothPitch, smoothVertical, crossDim, accentRgb, secRgb, smoothAlpha, timeSec);
+        // ===== 1. SOFT CONNECTED BORDERLESS BACKDROP (links waveform & info text seamlessly!) =====
+        int plateHalfW = Math.max(Math.round((totalW * 0.5f + 10.0f) * easeU), Math.round((infoW * 0.5f + 14.0f) * easeU));
+        int plateTop = Math.round(baseY - 17.0f);
+        int plateBot = Math.round(baseY + 25.0f);
+        int plateAlpha = Math.round(0x78 * easeU);
+        if (plateHalfW > 6 && plateAlpha > 4) {
+            int bgRgb = MapThemeStyle.current().shellBg & 0xFFFFFF;
+            // Soft horizontally tapered translucent backdrop (no hard border box!)
+            UiStyle.fillRoundedRect(ctx, Math.round(cx - plateHalfW), plateTop, plateHalfW * 2, plateBot - plateTop, 6, (plateAlpha << 24) | bgRgb);
+            int coreHalfW = Math.max(4, Math.round(plateHalfW * 0.72f));
+            UiStyle.fillRoundedRect(ctx, Math.round(cx - coreHalfW), plateTop + 2, coreHalfW * 2, plateBot - plateTop - 4, 5, (Math.round(0x30 * easeU) << 24) | bgRgb);
+        }
 
-        // Right Telemetry Text
-        int tx = px + 34;
-        int tagCol = (Math.round(0xDD * smoothAlpha) << 24) | accentRgb;
-        int mainCol = (textAlpha << 24) | 0xF4FCFF;
-        UiStyle.drawScaledString(ctx, font, tag, tx, py + 4.5f, 0.72f, tagCol);
-        String clipped = trimToWidth(font, mainLine, pillW - 42, 0.94f);
-        UiStyle.drawScaledString(ctx, font, clipped, tx, py + 14.0f, 0.94f, mainCol);
+        // ===== 2. TETRA HOLOGRAPHIC SOUND-WAVE ARRAY + INTEGRATED GYROSCOPE ARROW (1 GPU DRAWCALL) =====
+        UiStyle.StarBatch b = new UiStyle.StarBatch(ctx);
+        double timeS = nowNs * 1.0e-9 * 3.0;
+
+        // Faint Tetra zero-axis hairline
+        float halfLine = (totalW * 0.5f + 8.0f) * easeU;
+        int axisCol = (Math.round(0x48 * easeU) << 24) | baseRgb;
+        b.line(cx - halfLine, baseY, cx + halfLine, baseY, 0.9f, axisCol);
+
+        float prox = crossDim ? 0.25f : Mth.clamp(1.0f - (float) (lastDist / 130.0), 0.0f, 1.0f);
+        float sigma = 0.25f - 0.08f * prox;
+        float invTwoSigmaSq = 1.0f / (2.0f * sigma * sigma);
+
+        for (int i = 0; i < numBars; i++) {
+            float bx = startX + i * stepX;
+            float barNorm = (bx - cx) / (totalW * 0.5f);
+            if (Math.abs(barNorm) > easeU + 0.05f) {
+                continue;
+            }
+            float edgeMask = Mth.clamp(1.0f - (float) Math.pow(Math.abs(barNorm), 2.4), 0.0f, 1.0f);
+            float distToPeak = Math.abs(barNorm - targetNorm);
+            float gauss = crossDim ? 0.35f : (float) Math.exp(-(distToPeak * distToPeak) * invTwoSigmaSq);
+
+            // Multi-frequency organic harmonic rhythm so every bar dances smoothly even while turning
+            double h1 = Math.sin(timeS * 2.3 + i * 0.67 + Math.sin(i * 1.91));
+            double h2 = Math.sin(timeS * 3.9 - i * 1.13 + Math.cos(i * 2.47));
+            double h3 = Math.cos(timeS * 1.4 + i * 0.31 - smoothYaw * 4.5);
+            float organic = Mth.clamp((float) ((0.45 * h1 + 0.35 * h2 + 0.20 * h3) * 0.5 + 0.5), 0.0f, 1.0f);
+            float pulseWave = 0.5f + 0.5f * (float) Math.sin(timeS * 3.2 - distToPeak * 13.0);
+
+            float ambientH = (1.6f + 4.8f * organic) * edgeMask;
+            float peakH = (9.5f + 6.0f * prox) * gauss * (0.68f + 0.32f * pulseWave) * (0.82f + 0.18f * organic);
+
+            // Smooth pocket right at targetX proportional to elevStrength so gyro arrow fits cleanly inside crest
+            float pocket = 1.0f;
+            if (elevStrength > 0.05f && Math.abs(bx - targetX) < 8.5f) {
+                pocket = 1.0f - elevStrength * 0.68f;
+            }
+
+            float barH = (ambientH + peakH) * easeU * pocket;
+            if (barH < 0.9f) {
+                continue;
+            }
+
+            float mix = Math.min(1.0f, gauss * 1.15f);
+            int rgb = lerpRgb(baseRgb, peakRgb, mix);
+            int a = Math.round((72 + 178 * Math.max(mix, organic * 0.45f)) * edgeMask * easeU);
+
+            // Continuous asymmetric vertical bias with elevation (0 when level -> symmetric!)
+            float upRatio = 0.5f + 0.28f * (smoothSinPitch >= 0.0f ? 1.0f : -1.0f) * elevStrength;
+            float hUp = barH * upRatio;
+            float hDn = barH * (1.0f - upRatio);
+
+            b.rect(bx - barW * 0.5f, baseY - hUp, bx + barW * 0.5f, baseY + hDn, (a << 24) | rgb);
+            if (gauss > 0.55f && pocket > 0.5f) {
+                float tipY = smoothSinPitch >= 0.0f ? (baseY - hUp) : (baseY + hDn);
+                int tipCol = (Math.round(230 * easeU) << 24) | 0xF8FDFF;
+                b.rect(bx - barW * 0.5f, tipY - 0.7f, bx + barW * 0.5f, tipY + 0.7f, tipCol);
+            }
+        }
+
+        // ===== 3. INTEGRATED WAVE-CREST MARKER & CONTINUOUS GYROSCOPE ARROW =====
+        float tx = targetX;
+        int diaAlpha = Math.round(235 * (1.0f - elevStrength * 0.85f) * easeU);
+        if (diaAlpha > 10) {
+            float rd = 3.2f;
+            int diaCol = (diaAlpha << 24) | 0xECFCFF;
+            b.quad(tx, baseY - rd, tx + rd, baseY, tx, baseY + rd, tx - rd, baseY, diaCol);
+        }
+
+        if (elevStrength > 0.06f) {
+            float ga = elevStrength * easeU;
+            // Mini tilted holographic gimbal ellipse right inside the wave crest
+            float gr = 5.5f + 3.0f * elevStrength;
+            float gRy = Math.max(1.8f, gr * (0.24f + 0.45f * Math.abs(smoothSinPitch)));
+            int ringCol = (Math.round(180 * ga) << 24) | peakRgb;
+            drawEllipse(b, tx, baseY, gr, gRy, 16, 1.0f, ringCol);
+
+            // Twin pulsing holographic elevation chevrons fused right inside the crest
+            float s = smoothSinPitch >= 0.0f ? -1.0f : 1.0f; // -1 = UP, +1 = DOWN
+            float bob = (float) Math.sin(timeS * 2.8) * 1.3f * s;
+            float ay = baseY + s * (1.5f + elevStrength * 2.6f) + bob;
+            int colHi = (Math.round(250 * ga) << 24) | peakRgb;
+            int colLo = (Math.round(135 * ga) << 24) | peakRgb;
+
+            drawChevron(b, tx, ay, s, 4.8f, 4.6f, 1.5f, colHi);
+            drawChevron(b, tx, ay - s * 3.8f, s, 3.3f, 3.3f, 1.15f, colLo);
+        }
+
+        b.flush();
+
+        // ===== 4. BORDERLESS FLOATING TARGET LABEL & DISTANCE (CONNECTED DIRECTLY BELOW WAVEFORM) =====
+        int textAlpha = Math.round(235 * easeU);
+        if (textAlpha > 10) {
+            int textCol = (textAlpha << 24) | 0xE6F6FF;
+            UiStyle.drawScaledCenteredString(ctx, font, infoText, cx, baseY + 14.5f, infoScale, textCol);
+        }
     }
 
-    private static void drawGyroDial(GuiGraphics ctx, float cx, float cy,
-                                     float relYaw, float pitch, boolean verticalOnly, boolean crossDim,
-                                     int accentRgb, int secRgb, float alpha, double timeSec) {
-        UiStyle.StarBatch b = new UiStyle.StarBatch(ctx);
-        int outerRingCol = (Math.round(0x88 * alpha) << 24) | accentRgb;
-        int innerRingCol = (Math.round(0x55 * alpha) << 24) | accentRgb;
-
-        // Outer gyro ring + 4 cardinal micro-ticks
-        float outerR = 10.2f;
-        b.ring(cx, cy, outerR, 20, 1.1f, outerRingCol);
-        for (int i = 0; i < 4; i++) {
-            double ang = i * (Math.PI * 0.5) + timeSec * 0.35;
-            float x0 = cx + (float) (Math.cos(ang) * (outerR - 1.5f));
-            float y0 = cy + (float) (Math.sin(ang) * (outerR - 1.5f));
-            float x1 = cx + (float) (Math.cos(ang) * (outerR + 1.4f));
-            float y1 = cy + (float) (Math.sin(ang) * (outerR + 1.4f));
-            b.line(x0, y0, x1, y1, 1.0f, outerRingCol);
+    private static void drawEllipse(UiStyle.StarBatch b, float cx, float cy, float rx, float ry,
+                                    int segs, float thickness, int argb) {
+        double step = (Math.PI * 2.0) / segs;
+        float px = cx + rx;
+        float py = cy;
+        for (int i = 1; i <= segs; i++) {
+            double ang = i * step;
+            float nx = cx + (float) (Math.cos(ang) * rx);
+            float ny = cy + (float) (Math.sin(ang) * ry);
+            b.line(px, py, nx, ny, thickness, argb);
+            px = nx;
+            py = ny;
         }
+    }
 
-        if (crossDim) {
-            // Subtle pulsing center diamond for cross-dimension target
-            float pulse = 3.2f + 1.0f * (float) Math.sin(timeSec * 4.0);
-            int c = (Math.round(0xEE * alpha) << 24) | secRgb;
-            b.quad(cx, cy - pulse, cx + pulse, cy, cx, cy + pulse, cx - pulse, cy, c);
-            b.flush();
-            return;
-        }
+    private static void drawChevron(UiStyle.StarBatch b, float cx, float cy, float dirSign,
+                                    float halfW, float tipH, float thickness, int argb) {
+        float tipY = cy + dirSign * tipH;
+        float wingY = cy - dirSign * (tipH * 0.35f);
+        b.line(cx - halfW, wingY, cx, tipY, thickness, argb);
+        b.line(cx + halfW, wingY, cx, tipY, thickness, argb);
+    }
 
-        // Pitch-tilted inner gimbal ring (shifts smoothly up when target is above, down when below)
-        float sinP = (float) Math.sin(pitch);
-        float cosP = Math.max(0.35f, (float) Math.cos(pitch));
-        float gimbalY = cy - sinP * 3.8f;
-        b.ring(cx, gimbalY, 6.2f * (0.72f + 0.28f * cosP), 16, 0.9f, innerRingCol);
-
-        // Elevation arc glow on top (above) or bottom (below) when pitch is noticeable
-        if (Math.abs(sinP) > 0.24f) {
-            int elevRgb = sinP > 0 ? 0xF8D868 : 0x56E8FF;
-            int elevCol = (Math.round(0xCC * Math.min(1.0f, Math.abs(sinP)) * alpha) << 24) | elevRgb;
-            float arcY = sinP > 0 ? (cy - outerR - 1.4f) : (cy + outerR + 1.4f);
-            b.line(cx - 4.0f, arcY, cx + 4.0f, arcY, 1.6f, elevCol);
-        }
-
-        int arrowFill = (Math.round(0xF0 * alpha) << 24) | (Math.abs(sinP) > 0.45f ? secRgb : accentRgb);
-        int arrowCore = (Math.round(0xFF * alpha) << 24) | 0xFFFFFF;
-
-        if (verticalOnly) {
-            // Target is nearly directly above/below: clean vertical 3D gyro-chevron (up or down)
-            float s = sinP >= 0 ? -1.0f : 1.0f;
-            float pulse = (float) Math.sin(timeSec * 6.0) * 1.2f;
-            float ay = cy + s * pulse;
-            b.quad(cx, ay + s * 6.2f, cx + 5.2f, ay - s * 2.2f, cx, ay - s * 0.2f, cx - 5.2f, ay - s * 2.2f, arrowFill);
-            b.line(cx - 3.4f, ay - s * 4.4f, cx, ay - s * 1.6f, 1.3f, arrowCore);
-            b.line(cx + 3.4f, ay - s * 4.4f, cx, ay - s * 1.6f, 1.3f, arrowCore);
-        } else {
-            // Rotating 3D gyroscope chevron arrow pointing in exact relative yaw,
-            // naturally foreshortened & vertically shifted by pitch!
-            float sinY = (float) Math.sin(relYaw);
-            float cosY = (float) Math.cos(relYaw);
-            // Screen coordinates: forward (relYaw=0) is UP (0, -1), right (+PI/2) is (+1, 0)
-            float fx = sinY;
-            float fy = -cosY;
-            float rx = cosY;
-            float ry = sinY;
-
-            float tipLen = 7.4f * (0.68f + 0.32f * cosP);
-            float tailLen = 4.6f * (0.68f + 0.32f * cosP);
-            float wingW = 4.5f;
-
-            float tipX = cx + fx * tipLen;
-            float tipY = gimbalY + fy * tipLen;
-            float leftX = cx - fx * tailLen - rx * wingW;
-            float leftY = gimbalY - fy * tailLen - ry * wingW;
-            float rightX = cx - fx * tailLen + rx * wingW;
-            float rightY = gimbalY - fy * tailLen + ry * wingW;
-            float notchX = cx - fx * (tailLen * 0.32f);
-            float notchY = gimbalY - fy * (tailLen * 0.32f);
-
-            // Crisp twin-wing holographic chevron quad
-            b.quad(tipX, tipY, rightX, rightY, notchX, notchY, leftX, leftY, arrowFill);
-            // Bright nose highlight
-            b.line(notchX, notchY, tipX, tipY, 1.25f, arrowCore);
-        }
-        b.flush();
+    private static int lerpRgb(int c1, int c2, float t) {
+        float k = Mth.clamp(t, 0.0f, 1.0f);
+        int r1 = (c1 >> 16) & 0xFF, g1 = (c1 >> 8) & 0xFF, b1 = c1 & 0xFF;
+        int r2 = (c2 >> 16) & 0xFF, g2 = (c2 >> 8) & 0xFF, b2 = c2 & 0xFF;
+        int r = Math.round(r1 + (r2 - r1) * k);
+        int g = Math.round(g1 + (g2 - g1) * k);
+        int b = Math.round(b1 + (b2 - b1) * k);
+        return (r << 16) | (g << 8) | b;
     }
 
     /**
      * Renders a clean, translucent 3D holographic target diamond + soft vertical alignment shaft
-     * right at the active manual navigation target (within 64 blocks) so the exact 3D spot is
-     * unmistakable when arriving at the horizontal coordinates — zero ugly particles!
+     * right at the active manual navigation target (within 64 blocks) — zero ugly particles!
      */
     public static void renderWorld(WorldRenderContext context) {
         if (context == null || !WayfarerAtlasClientMod.isNavActive()) {
@@ -304,14 +358,12 @@ public final class HoloGyroCompass {
         BufferBuilder buf = Tesselator.getInstance().getBuilder();
         buf.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
 
-        // 1. Subtle vertical alignment hair-shaft (±12 blocks around target Y so above/below is obvious)
         Matrix4f mBase = pose.last().pose();
         float beamW = 0.08f;
         float beamHalfH = 12.0f;
         addBeamQuad(buf, mBase, -beamW, 0, beamW, 0, -beamHalfH, beamHalfH, cr, cg, cb, 0.28f);
         addBeamQuad(buf, mBase, 0, -beamW, 0, beamW, -beamHalfH, beamHalfH, cr, cg, cb, 0.28f);
 
-        // 2. Rotating holographic octahedron-diamond crystal at exact target center
         pose.mulPose(com.mojang.math.Axis.YP.rotationDegrees(rotDeg));
         Matrix4f mRot = pose.last().pose();
         float r = 0.42f;
@@ -320,12 +372,10 @@ public final class HoloGyroCompass {
         for (int i = 0; i < 4; i++) {
             float[] a = ring[i];
             float[] b = ring[(i + 1) % 4];
-            // Upper facet (degenerate quad -> GL4ES safe)
             buf.vertex(mRot, 0, h, 0).color(1f, 1f, 1f, 0.85f).endVertex();
             buf.vertex(mRot, a[0], 0, a[1]).color(cr, cg, cb, 0.55f).endVertex();
             buf.vertex(mRot, b[0], 0, b[1]).color(cr, cg, cb, 0.55f).endVertex();
             buf.vertex(mRot, 0, h, 0).color(1f, 1f, 1f, 0.85f).endVertex();
-            // Lower facet
             buf.vertex(mRot, 0, -h, 0).color(cr, cg, cb, 0.80f).endVertex();
             buf.vertex(mRot, b[0], 0, b[1]).color(cr, cg, cb, 0.50f).endVertex();
             buf.vertex(mRot, a[0], 0, a[1]).color(cr, cg, cb, 0.50f).endVertex();
@@ -343,26 +393,13 @@ public final class HoloGyroCompass {
                                     float x0, float z0, float x1, float z1,
                                     float y0, float y1,
                                     float r, float g, float b, float midAlpha) {
-        // Bottom half fading 0 -> midAlpha
         buf.vertex(m, x0, y0, z0).color(r, g, b, 0.0f).endVertex();
         buf.vertex(m, x1, y0, z1).color(r, g, b, 0.0f).endVertex();
         buf.vertex(m, x1, 0f, z1).color(r, g, b, midAlpha).endVertex();
         buf.vertex(m, x0, 0f, z0).color(r, g, b, midAlpha).endVertex();
-        // Top half fading midAlpha -> 0
         buf.vertex(m, x0, 0f, z0).color(r, g, b, midAlpha).endVertex();
         buf.vertex(m, x1, 0f, z1).color(r, g, b, midAlpha).endVertex();
         buf.vertex(m, x1, y1, z1).color(r, g, b, 0.0f).endVertex();
         buf.vertex(m, x0, y1, z0).color(r, g, b, 0.0f).endVertex();
-    }
-
-    private static String trimToWidth(Font font, String text, int maxW, float scale) {
-        if (text == null) return "";
-        int scaledMax = Math.max(20, Math.round(maxW / scale));
-        if (font.width(text) <= scaledMax) return text;
-        String s = text;
-        while (s.length() > 1 && font.width(s + "…") > scaledMax) {
-            s = s.substring(0, s.length() - 1);
-        }
-        return s + "…";
     }
 }

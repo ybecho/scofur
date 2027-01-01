@@ -6,13 +6,16 @@ import dev.wayfareratlas.codex.client.HoloPadAnimState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.ItemInHandRenderer;
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.item.ItemStack;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
@@ -24,6 +27,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(ItemInHandRenderer.class)
 public abstract class ItemInHandRendererMixin {
+
+    @Unique
+    private boolean wa$renderingHoloPad;
 
     @Inject(
         method = "renderArmWithItem",
@@ -47,7 +53,8 @@ public abstract class ItemInHandRendererMixin {
     ) {
         Minecraft mc = Minecraft.getInstance();
         HoloPadAnimState.syncHeldState(mc);
-        if (!HoloPadAnimState.isHoloPadItem(stack)) {
+        this.wa$renderingHoloPad = HoloPadAnimState.isHoloPadItem(stack);
+        if (!this.wa$renderingHoloPad) {
             return;
         }
 
@@ -83,5 +90,25 @@ public abstract class ItemInHandRendererMixin {
         poseStack.mulPose(Axis.XP.rotationDegrees(rotX));
         poseStack.mulPose(Axis.YP.rotationDegrees(rotY));
         poseStack.mulPose(Axis.ZP.rotationDegrees(rotZ));
+    }
+
+    /**
+     * Emissive screen self-illumination: renders the handheld Holo-Pad at full shader brightness
+     * even in pitch-black caves/night without emitting world light or triggering dynamic lights.
+     */
+    @ModifyArg(
+        method = "renderArmWithItem",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/ItemInHandRenderer;renderItem(Lnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/item/ItemDisplayContext;ZLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V"
+        ),
+        index = 6
+    )
+    private int wayfarer$makeHoloPadFullBright(int combinedLight) {
+        if (this.wa$renderingHoloPad) {
+            this.wa$renderingHoloPad = false;
+            return LightTexture.FULL_BRIGHT;
+        }
+        return combinedLight;
     }
 }
