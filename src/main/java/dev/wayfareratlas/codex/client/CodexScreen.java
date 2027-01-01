@@ -62,11 +62,14 @@ public class CodexScreen extends Screen {
         final String regionId;
         final String locationName;
         final String carrier;
+        final String dimension;
+        final int x, y, z;
         final int pageCount;
         final PlayerCodexData.EntrySummary unlocked; // null if not yet unlocked
 
         LoreSlotView(int globalIndex, String id, String type, String storyline, String regionId,
-                     String locationName, String carrier, int pageCount, PlayerCodexData.EntrySummary unlocked) {
+                     String locationName, String carrier, String dimension, int x, int y, int z,
+                     int pageCount, PlayerCodexData.EntrySummary unlocked) {
             this.globalIndex = globalIndex;
             this.id = id;
             this.type = type;
@@ -74,12 +77,23 @@ public class CodexScreen extends Screen {
             this.regionId = regionId;
             this.locationName = locationName;
             this.carrier = carrier;
+            this.dimension = (dimension == null || dimension.isBlank()) ? "minecraft:overworld" : dimension;
+            this.x = x;
+            this.y = y;
+            this.z = z;
             this.pageCount = pageCount;
             this.unlocked = unlocked;
         }
 
         boolean isUnlocked() { return unlocked != null; }
         boolean isNew() { return unlocked != null && !unlocked.read; }
+        boolean hasCoords() {
+            if (x != 0 || z != 0) return true;
+            return unlocked != null && (unlocked.foundX != 0 || unlocked.foundZ != 0);
+        }
+        int effX() { return (x != 0 || z != 0) ? x : (unlocked != null ? unlocked.foundX : 0); }
+        int effY() { return (x != 0 || z != 0) ? y : (unlocked != null ? unlocked.foundY : 64); }
+        int effZ() { return (x != 0 || z != 0) ? z : (unlocked != null ? unlocked.foundZ : 0); }
     }
 
     private static final class LoreGroup {
@@ -176,6 +190,14 @@ public class CodexScreen extends Screen {
     private double subModalScrollTarget = 0.0, subModalScrollPx = 0.0, subModalScrollMax = 0.0;
     private long modalAnimStartNs = 0L;
     private static final long MODAL_ANIM_NS = 180_000_000L;
+    private final List<SubModalRowHit> subModalRowHits = new ArrayList<>();
+
+    private record SubModalRowHit(int x, int y, int w, int h, String navId, String label, String dimension, int tx, int ty, int tz) {
+        boolean contains(double mx, double my) {
+            return mx >= x && mx < x + w && my >= y && my < y + h;
+        }
+        boolean hasCoords() { return tx != 0 || tz != 0; }
+    }
 
     // Star-Map state
     private final StarMapRenderer starMap = new StarMapRenderer();
@@ -610,7 +632,8 @@ public class CodexScreen extends Screen {
                 PlayerCodexData.EntrySummary unl = unlockedMap.get(s.id);
                 String story = (s.storyline != null && !s.storyline.isBlank()) ? s.storyline.trim()
                     : ("HOLOTEXT".equals(targetType) ? "全息档案" : "未分类");
-                out.add(new LoreSlotView(idx++, s.id, t, story, s.regionId, s.locationName, s.carrier, s.pageCount, unl));
+                out.add(new LoreSlotView(idx++, s.id, t, story, s.regionId, s.locationName, s.carrier,
+                    s.dimension, s.x, s.y, s.z, s.pageCount, unl));
             }
         }
         // Append any unlocked entries not present in static catalog (backwards compat with older servers)
@@ -620,7 +643,8 @@ public class CodexScreen extends Screen {
             if (!targetType.equals(t)) continue;
             String story = (e.storyline != null && !e.storyline.isBlank()) ? e.storyline.trim()
                 : ("HOLOTEXT".equals(targetType) ? "全息档案" : "未分类");
-            out.add(new LoreSlotView(idx++, e.id, t, story, e.regionId, e.locationName, e.sourceCarrier, e.pageCount, e));
+            out.add(new LoreSlotView(idx++, e.id, t, story, e.regionId, e.locationName, e.sourceCarrier,
+                "minecraft:overworld", e.foundX, e.foundY, e.foundZ, e.pageCount, e));
         }
         return out;
     }
@@ -882,30 +906,43 @@ public class CodexScreen extends Screen {
                 lines.add("发现地点：" + loc);
                 String carrier = (e.sourceCarrier != null && !e.sourceCarrier.isBlank()) ? e.sourceCarrier : ("HOLOTEXT".equals(s.type) ? "全息终端" : "书籍");
                 lines.add("载体：" + carrier + (e.pageCount > 0 ? "  ·  共 " + e.pageCount + " 页" : ""));
-                boolean hasPos = (e.foundX != 0 || e.foundZ != 0);
+                boolean hasPos = s.hasCoords();
                 if (hasPos && "FOUND_ONLY".equals(WayfarerClientConfig.get().coordinateDisplayMode)) {
-                    lines.add("坐标：(" + e.foundX + ", " + e.foundY + ", " + e.foundZ + ")");
+                    lines.add("坐标：(" + s.effX() + ", " + s.effY() + ", " + s.effZ() + ")");
                 }
-                String footer = hasPos ? "左键阅读 · 右键地图定位" : "左键点击：打开全息阅读器";
+                boolean tracking = WayfarerAtlasClientMod.isNavigatingTo("lore:" + s.id);
+                String footer = hasPos
+                    ? (tracking ? "▶ 正在导航 · 右键取消 · 左键阅读" : "左键阅读 · 右键全息导航 · Shift+右键地图")
+                    : "左键点击：打开全息阅读器";
                 UiStyle.drawHoloTooltip(ctx, this.font, mouseX, mouseY, this.width, this.height,
                     header, e.title, lines, footer, hb.accentRgb, s.isNew());
             } else {
+                String sp = WayfarerClientConfig.get().uncompletedSpoilerMode;
+                boolean allowNav = !"NONE".equals(sp) && s.hasCoords();
+                boolean tracking = WayfarerAtlasClientMod.isNavigatingTo("lore:" + s.id);
                 List<String> lines = new ArrayList<>();
                 lines.add("所属区域：" + resolveRegionLabel(s.regionId));
+                if ("GUIDE".equals(sp) && s.hasCoords()) {
+                    lines.add("坐标：(" + s.effX() + ", " + s.effY() + ", " + s.effZ() + ")");
+                }
                 lines.add("状态：尚未收录");
+                String footer = allowNav
+                    ? (tracking ? "▶ 正在导航 · 右键取消" : "右键全息导航 · Shift+右键地图")
+                    : "";
                 UiStyle.drawHoloTooltip(ctx, this.font, mouseX, mouseY, this.width, this.height,
-                    header, "？？？", lines, "", 0x5C7894, false);
+                    header, "？？？", lines, footer, 0x5C7894, false);
             }
         } else if (hb.collectible != null) {
             CatalogLoader.CollectibleDef c = hb.collectible;
             CategoryTab tab = findCategoryTab(c.categoryId);
             String header = num + "  ·  " + (tab != null ? tab.label : c.categoryId);
+            boolean hasPos = (c.x != 0 || c.z != 0);
+            boolean tracking = WayfarerAtlasClientMod.isNavigatingTo("col:" + c.id);
             if (hb.unlocked) {
                 String name = (c.name != null && !c.name.isBlank()) ? c.name : c.id;
                 List<String> lines = new ArrayList<>();
                 if (c.locationName != null && !c.locationName.isBlank()) lines.add("出处：" + c.locationName);
                 else if (c.regionId != null && !c.regionId.isBlank()) lines.add("区域：" + resolveRegionLabel(c.regionId));
-                boolean hasPos = (c.x != 0 || c.z != 0);
                 if (hasPos && "FOUND_ONLY".equals(WayfarerClientConfig.get().coordinateDisplayMode)) {
                     lines.add("坐标：(" + c.x + ", " + c.y + ", " + c.z + ")");
                 }
@@ -915,23 +952,29 @@ public class CodexScreen extends Screen {
                         lines.add(extractPlain(seq));
                     }
                 }
+                String footer = hasPos
+                    ? (tracking ? "▶ 正在导航 · 右键取消" : "右键全息导航 · Shift+右键地图")
+                    : "已收录入库";
                 UiStyle.drawHoloTooltip(ctx, this.font, mouseX, mouseY, this.width, this.height,
-                    header, name, lines, hasPos ? "已收录 · 右键地图定位" : "已收录入库", hb.accentRgb, false);
+                    header, name, lines, footer, hb.accentRgb, false);
             } else {
                 String sp = WayfarerClientConfig.get().uncompletedSpoilerMode;
-                boolean canGuide = "GUIDE".equals(sp) && (c.x != 0 || c.z != 0);
+                boolean allowNav = !"NONE".equals(sp) && hasPos;
                 List<String> lines = new ArrayList<>();
                 if (!"NONE".equals(sp)) {
                     lines.add("线索：" + ((c.hint != null && !c.hint.isBlank()) ? c.hint : resolveRegionLabel(c.regionId)));
                 } else {
                     lines.add("所属区域：" + resolveRegionLabel(c.regionId));
                 }
-                if (canGuide) {
+                if ("GUIDE".equals(sp) && hasPos) {
                     lines.add("坐标：(" + c.x + ", " + c.y + ", " + c.z + ")");
                 }
                 lines.add("状态：尚未发现");
+                String footer = allowNav
+                    ? (tracking ? "▶ 正在导航 · 右键取消" : "右键全息导航 · Shift+右键地图")
+                    : "";
                 UiStyle.drawHoloTooltip(ctx, this.font, mouseX, mouseY, this.width, this.height,
-                    header, "？？？", lines, canGuide ? "右键地图定位" : "", 0x5C7894, false);
+                    header, "？？？", lines, footer, 0x5C7894, false);
             }
         }
     }
@@ -1203,6 +1246,7 @@ public class CodexScreen extends Screen {
         subModalScrollMax = Math.max(0.0, deities.size() * (rowH + 6) + 12 - bh);
         subModalScrollTarget = Math.max(0.0, Math.min(subModalScrollMax, subModalScrollTarget));
 
+        subModalRowHits.clear();
         ctx.enableScissor(bx + 1, by + 1, bx + bw - 1, by + bh - 1);
         int cy = by + 6 - (int) Math.round(subModalScrollPx);
         for (CatalogLoader.DeityDef d : deities) {
@@ -1210,15 +1254,23 @@ public class CodexScreen extends Screen {
                 int lv = summary.deityDevotion.getOrDefault(d.id, 0);
                 int maxLv = Math.max(1, d.maxLevel);
                 int acc = (int) d.accentColor & 0xFFFFFF;
-                UiStyle.drawHoloPanel(ctx, bx + 6, cy, bw - 12, rowH, 0x990D1D30, 0xAA000000 | acc);
+                String navId = "deity:" + d.id;
+                boolean tracking = WayfarerAtlasClientMod.isNavigatingTo(navId);
+                boolean hasPos = (d.x != 0 || d.z != 0);
+                boolean hov = mouseX >= bx + 6 && mouseX < bx + bw - 6 && mouseY >= Math.max(by, cy) && mouseY < Math.min(by + bh, cy + rowH);
+                UiStyle.drawHoloPanel(ctx, bx + 6, cy, bw - 12, rowH,
+                    tracking ? 0xCC12344A : (hov ? 0xBB10263A : 0x990D1D30),
+                    tracking ? 0xFF7AF2CE : (0xAA000000 | acc));
                 ctx.fill(bx + 8, cy + 5, bx + 10, cy + rowH - 5, 0xFF000000 | acc);
-                String title = (d.name != null ? d.name : d.id) + (d.title != null && !d.title.isBlank() ? "  ·  " + d.title : "");
-                UiStyle.drawScaledString(ctx, this.font, trimToWidth(title, bw - 110), bx + 15, cy + 5, 1.02f, 0xFFF4FCFF);
+                String dName = (d.name != null ? d.name : d.id);
+                String title = dName + (d.title != null && !d.title.isBlank() ? "  ·  " + d.title : "");
+                UiStyle.drawScaledString(ctx, this.font, trimToWidth(title, bw - 120), bx + 15, cy + 5, 1.02f, 0xFFF4FCFF);
 
                 // Visual devotion progress bar + level text
-                String lvStr = "虔诚 Lv." + lv + "/" + maxLv;
+                String lvStr = tracking ? "▶ 导航中" : ("虔诚 Lv." + lv + "/" + maxLv);
                 int lvW = Math.round(this.font.width(lvStr) * 0.85f);
-                UiStyle.drawScaledString(ctx, this.font, lvStr, bx + bw - lvW - 14, cy + 6, 0.85f, lv > 0 ? 0xFFF7D46E : 0xFF8AA6BE);
+                UiStyle.drawScaledString(ctx, this.font, lvStr, bx + bw - lvW - 14, cy + 6, 0.85f,
+                    tracking ? 0xFF7AF2CE : (lv > 0 ? 0xFFF7D46E : 0xFF8AA6BE));
 
                 int barX = bx + 15, barY = cy + 18, barW = bw - 30, barH = 4;
                 UiStyle.fillRoundedRect(ctx, barX, barY, barW, barH, 2, 0xAA162638);
@@ -1228,7 +1280,13 @@ public class CodexScreen extends Screen {
                 }
 
                 String loc = (d.shrineLocation != null && !d.shrineLocation.isBlank()) ? d.shrineLocation : "未知神殿";
-                UiStyle.drawScaledString(ctx, this.font, trimToWidth("神殿：" + loc, bw - 30), bx + 15, cy + 25, 0.84f, 0xFF9EC6E0);
+                String locLine = "神殿：" + loc + (hasPos ? "  [右键导航]" : "");
+                UiStyle.drawScaledString(ctx, this.font, trimToWidth(locLine, bw - 30), bx + 15, cy + 25, 0.84f, 0xFF9EC6E0);
+                if (hasPos) {
+                    subModalRowHits.add(new SubModalRowHit(bx + 6, Math.max(by, cy), bw - 12,
+                        Math.min(by + bh, cy + rowH) - Math.max(by, cy),
+                        navId, dName + "神殿", d.dimension, d.x, d.y, d.z));
+                }
                 if (showOfferings) {
                     String liked = (d.likedOfferings != null && !d.likedOfferings.isBlank()) ? d.likedOfferings : "—";
                     String loved = (d.lovedOfferings != null && !d.lovedOfferings.isBlank()) ? d.lovedOfferings : "—";
@@ -1269,19 +1327,32 @@ public class CodexScreen extends Screen {
         subModalScrollMax = Math.max(0.0, wps.size() * (rowH + 4) + 10 - bh);
         subModalScrollTarget = Math.max(0.0, Math.min(subModalScrollMax, subModalScrollTarget));
 
+        subModalRowHits.clear();
         ctx.enableScissor(bx + 1, by + 1, bx + bw - 1, by + bh - 1);
         int cy = by + 6 - (int) Math.round(subModalScrollPx);
         for (CatalogLoader.WaypointNodeDef w : wps) {
             if (cy + rowH >= by && cy <= by + bh) {
                 boolean lit = summary.unlockedTowers.contains(w.id);
-                UiStyle.drawHoloPanel(ctx, bx + 6, cy, bw - 12, rowH, lit ? 0xCC123046 : 0xAA0C1420,
-                    lit ? 0xCC5FE8FF : 0x6630465E);
+                String navId = "tower:" + w.id;
+                boolean tracking = WayfarerAtlasClientMod.isNavigatingTo(navId);
+                boolean hov = mouseX >= bx + 6 && mouseX < bx + bw - 6 && mouseY >= Math.max(by, cy) && mouseY < Math.min(by + bh, cy + rowH);
+                UiStyle.drawHoloPanel(ctx, bx + 6, cy, bw - 12, rowH,
+                    tracking ? 0xCC163C54 : (hov ? 0xCC12283C : (lit ? 0xCC123046 : 0xAA0C1420)),
+                    tracking ? 0xFF7AF2CE : (lit ? 0xCC5FE8FF : 0x6630465E));
                 String name = (w.nameZh != null && !w.nameZh.isBlank()) ? w.nameZh : w.id;
                 ctx.drawString(this.font, name, bx + 14, cy + 5, lit ? 0xFFF2FCFF : 0xFF8AA4BC, false);
-                String st = lit ? "已点亮" : "未点亮";
-                ctx.drawString(this.font, st, bx + bw - this.font.width(st) - 14, cy + 5, lit ? 0xFF7AF2CE : 0xFF6B8094, false);
-                String sub = lit ? ("坐标 (" + w.x + ", " + w.z + ")") : (w.hint != null && !w.hint.isBlank() ? w.hint : "探索该区域以点亮");
+                String st = tracking ? "▶ 导航中" : (lit ? "已点亮" : "未点亮");
+                ctx.drawString(this.font, st, bx + bw - this.font.width(st) - 14, cy + 5,
+                    tracking ? 0xFF7AF2CE : (lit ? 0xFF7AF2CE : 0xFF6B8094), false);
+                String sub = (lit ? ("坐标 (" + w.x + ", " + w.z + ")") : (w.hint != null && !w.hint.isBlank() ? w.hint : "探索该区域以点亮")) + "  ·  右键导航";
                 ctx.drawString(this.font, trimToWidth(sub, bw - 28), bx + 14, cy + 17, 0xFF8CB4CC, false);
+                if (w.x != 0 || w.z != 0) {
+                    String wDim = "aphelion".equals(w.id) ? "minecraft:space"
+                        : ("lodahr".equals(w.id) ? "minecraft:lodahr" : "minecraft:overworld");
+                    subModalRowHits.add(new SubModalRowHit(bx + 6, Math.max(by, cy), bw - 12,
+                        Math.min(by + bh, cy + rowH) - Math.max(by, cy),
+                        navId, name + "终止塔", wDim, w.x, w.y, w.z));
+                }
             }
             cy += rowH + 4;
         }
@@ -1323,15 +1394,16 @@ public class CodexScreen extends Screen {
             StarMapRenderer.LayoutNode sel = starMap.getSelectedNode();
             if (sel != null) {
                 boolean unlocked = summary.unlockedAchievements.contains(sel.def.id);
-                String name = unlocked ? (sel.def.title != null && !sel.def.title.isBlank() ? sel.def.title : sel.def.id) : "？？？";
+                boolean showTitle = unlocked || sel.isRoot;
+                String name = showTitle ? (sel.def.title != null && !sel.def.title.isBlank() ? sel.def.title : sel.def.id) : "？？？";
                 UiStyle.drawScaledString(ctx, this.font, trimToWidth(name, inspW - 20), ix + 8, iy + 19, 1.15f, 0xFFF6FCFF);
 
                 // Rounded status pill badge
-                String stLbl = unlocked ? "✦ 已点亮" : "✧ 未解锁";
+                String stLbl = unlocked ? "✦ 已点亮" : (sel.isRoot ? "◈ 分支起点" : "✧ 未解锁");
                 int stW = Math.round(this.font.width(stLbl) * 0.82f) + 12;
-                UiStyle.fillRoundedRect(ctx, ix + 8, iy + 35, stW, 13, 4, unlocked ? 0xB8144E40 : 0x991C2A3C);
-                UiStyle.outlineRoundedRect(ctx, ix + 8, iy + 35, stW, 13, 4, unlocked ? 0xDD62EEBC : 0x8856728C);
-                UiStyle.drawScaledString(ctx, this.font, stLbl, ix + 13, iy + 38, 0.82f, unlocked ? 0xFF90FAD2 : 0xFF98B0C6);
+                UiStyle.fillRoundedRect(ctx, ix + 8, iy + 35, stW, 13, 4, unlocked ? 0xB8144E40 : (sel.isRoot ? 0x99123448 : 0x991C2A3C));
+                UiStyle.outlineRoundedRect(ctx, ix + 8, iy + 35, stW, 13, 4, unlocked ? 0xDD62EEBC : (sel.isRoot ? 0xAA64D8FF : 0x8856728C));
+                UiStyle.drawScaledString(ctx, this.font, stLbl, ix + 13, iy + 38, 0.82f, unlocked ? 0xFF90FAD2 : (sel.isRoot ? 0xFF8EE8FF : 0xFF98B0C6));
 
                 ctx.fill(ix + 8, iy + 54, ix + inspW - 8, iy + 55, 0x663882A6);
 
@@ -1366,10 +1438,23 @@ public class CodexScreen extends Screen {
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
         if (closing) return true;
-        if (button != 0) return super.mouseClicked(mouseX, mouseY, button);
+        if (button != 0 && button != 1) return super.mouseClicked(mouseX, mouseY, button);
 
         // 1. Secondary Modal clicks first
         if (hasSecondaryModal()) {
+            // Right-click inside Faith / Region Towers modal -> toggle Holographic Gyro Navigation!
+            if (button == 1) {
+                if (faithSubMenuOpen || selectedRegionSubMenu != null) {
+                    for (SubModalRowHit row : subModalRowHits) {
+                        if (row.contains(mouseX, mouseY) && row.hasCoords()) {
+                            playClick();
+                            triggerNavigationOrFocus(row.navId(), row.label(), row.dimension(), row.tx(), row.ty(), row.tz());
+                            return true;
+                        }
+                    }
+                }
+                return true;
+            }
             // Click outside modal -> close modal
             if (mouseX < modalX || mouseX > modalX + modalW || mouseY < modalY || mouseY > modalY + modalH) {
                 playClick();
@@ -1411,47 +1496,51 @@ public class CodexScreen extends Screen {
             return true;
         }
 
-        // 2. Left Vertical Rail clicks
-        int btnW = railW - 6;
-        int btnH = 34;
-        int bx = railX + 3;
-        int by = railY + 34;
-        for (int i = 0; i < 3; i++) {
-            if (mouseX >= bx && mouseX < bx + btnW && mouseY >= by && mouseY < by + btnH) {
-                if (activeTab != i) {
-                    playClick();
-                    activeTab = i;
-                    tabSlideStartNs = System.nanoTime();
-                }
-                return true;
-            }
-            by += btnH + 6;
-        }
-        int closeH = 22;
-        int closeY = railY + railH - closeH - 5;
-        if (mouseX >= bx && mouseX < bx + btnW && mouseY >= closeY && mouseY < closeY + closeH) {
-            playClick();
-            this.onClose();
-            return true;
-        }
-
-        // 3. Tab-specific clicks
-        if (activeTab == TAB_COLLECTIBLES) {
-            // Category tabs
-            for (int i = 0; i < catButtonBounds.size(); i++) {
-                int[] r = catButtonBounds.get(i);
-                if (mouseX >= r[0] && mouseX < r[0] + r[2] && mouseY >= r[1] && mouseY < r[1] + r[3]) {
-                    String cid = catButtonIds.get(i);
-                    if (!cid.equals(selectedCategory)) {
+        // 2. Left Vertical Rail clicks (left-click only)
+        if (button == 0) {
+            int btnW = railW - 6;
+            int btnH = 34;
+            int bx = railX + 3;
+            int by = railY + 34;
+            for (int i = 0; i < 3; i++) {
+                if (mouseX >= bx && mouseX < bx + btnW && mouseY >= by && mouseY < by + btnH) {
+                    if (activeTab != i) {
                         playClick();
-                        selectedCategory = cid;
-                        gridScrollTarget = gridScrollPx = 0.0;
+                        activeTab = i;
                         tabSlideStartNs = System.nanoTime();
                     }
                     return true;
                 }
+                by += btnH + 6;
             }
-            // Compact fixed-position slots -> Left click opens Reader; Right click locates on Map!
+            int closeH = 22;
+            int closeY = railY + railH - closeH - 5;
+            if (mouseX >= bx && mouseX < bx + btnW && mouseY >= closeY && mouseY < closeY + closeH) {
+                playClick();
+                this.onClose();
+                return true;
+            }
+        }
+
+        // 3. Tab-specific clicks
+        if (activeTab == TAB_COLLECTIBLES) {
+            // Category tabs (left-click only)
+            if (button == 0) {
+                for (int i = 0; i < catButtonBounds.size(); i++) {
+                    int[] r = catButtonBounds.get(i);
+                    if (mouseX >= r[0] && mouseX < r[0] + r[2] && mouseY >= r[1] && mouseY < r[1] + r[3]) {
+                        String cid = catButtonIds.get(i);
+                        if (!cid.equals(selectedCategory)) {
+                            playClick();
+                            selectedCategory = cid;
+                            gridScrollTarget = gridScrollPx = 0.0;
+                            tabSlideStartNs = System.nanoTime();
+                        }
+                        return true;
+                    }
+                }
+            }
+            // Compact fixed-position slots -> Left click opens Reader; Right click toggles Gyro Navigation!
             for (SlotHitBox hb : visibleSlotHits) {
                 if (hb.contains(mouseX, mouseY)) {
                     if (button == 1) {
@@ -1459,7 +1548,7 @@ public class CodexScreen extends Screen {
                             playClick();
                             return true;
                         }
-                        return false;
+                        return true;
                     }
                     if (button == 0 && hb.loreSlot != null && hb.loreSlot.isUnlocked()) {
                         playClick();
@@ -1476,7 +1565,7 @@ public class CodexScreen extends Screen {
                     }
                 }
             }
-        } else if (activeTab == TAB_ADVANCEMENTS) {
+        } else if (button == 0 && activeTab == TAB_ADVANCEMENTS) {
             // Top bar branch pills
             for (int i = 0; i < branchPillRects.size(); i++) {
                 int[] r = branchPillRects.get(i);
@@ -1507,7 +1596,7 @@ public class CodexScreen extends Screen {
                 starDraggedMoved = false;
                 return true;
             }
-        } else if (activeTab == TAB_OVERVIEW) {
+        } else if (button == 0 && activeTab == TAB_OVERVIEW) {
             if (mouseX >= overviewScanBtnX && mouseX < overviewScanBtnX + overviewScanBtnW
                 && mouseY >= overviewScanBtnY && mouseY < overviewScanBtnY + overviewScanBtnH) {
                 playClick();
@@ -1604,22 +1693,46 @@ public class CodexScreen extends Screen {
     // ==================== HELPERS ====================
 
     private boolean tryLocateSlotOnMap(SlotHitBox hb) {
-        String dim = (this.minecraft != null && this.minecraft.level != null)
-            ? this.minecraft.level.dimension().location().toString()
-            : "minecraft:overworld";
-        if (hb.loreSlot != null && hb.loreSlot.isUnlocked()) {
-            PlayerCodexData.EntrySummary e = hb.loreSlot.unlocked;
-            if (e.foundX != 0 || e.foundZ != 0) {
-                return MapBackendRegistry.active().focusMapOn(dim, e.foundX, e.foundY, e.foundZ);
+        String sp = WayfarerClientConfig.get().uncompletedSpoilerMode;
+        if (hb.loreSlot != null) {
+            LoreSlotView s = hb.loreSlot;
+            boolean allowed = s.isUnlocked() || !"NONE".equals(sp);
+            if (!allowed) {
+                WayfarerAtlasClientMod.showToast("无剧透模式下不可导航未收集条目（可在设置中切换提示/引导模式）");
+                return false;
             }
+            if (!s.hasCoords()) {
+                WayfarerAtlasClientMod.showToast("该条目暂无坐标信息");
+                return false;
+            }
+            String label = s.isUnlocked() ? s.unlocked.title : ("未收录" + ("HOLOTEXT".equals(s.type) ? "全息" : "书籍") + " #" + s.globalIndex);
+            return triggerNavigationOrFocus("lore:" + s.id, label, s.dimension, s.effX(), s.effY(), s.effZ());
         } else if (hb.collectible != null) {
             CatalogLoader.CollectibleDef c = hb.collectible;
-            boolean allowed = hb.unlocked || "GUIDE".equals(WayfarerClientConfig.get().uncompletedSpoilerMode);
-            if (allowed && (c.x != 0 || c.z != 0)) {
-                return MapBackendRegistry.active().focusMapOn(dim, c.x, c.y, c.z);
+            boolean allowed = hb.unlocked || !"NONE".equals(sp);
+            if (!allowed) {
+                WayfarerAtlasClientMod.showToast("无剧透模式下不可导航未收集条目（可在设置中切换提示/引导模式）");
+                return false;
             }
+            if (c.x == 0 && c.z == 0) {
+                WayfarerAtlasClientMod.showToast("该收集物暂无坐标信息");
+                return false;
+            }
+            String dim = (c.dimension == null || c.dimension.isBlank()) ? "minecraft:overworld" : c.dimension;
+            String label = hb.unlocked ? ((c.name != null && !c.name.isBlank()) ? c.name : c.id) : ("未发现收集物 #" + hb.index);
+            return triggerNavigationOrFocus("col:" + c.id, label, dim, c.x, c.y, c.z);
         }
         return false;
+    }
+
+    private boolean triggerNavigationOrFocus(String navId, String label, String dim, int x, int y, int z) {
+        String effDim = (dim == null || dim.isBlank()) ? "minecraft:overworld" : dim;
+        if (Screen.hasShiftDown()) {
+            return MapBackendRegistry.active().focusMapOn(effDim, x, y, z);
+        }
+        boolean started = WayfarerAtlasClientMod.toggleNavigationTarget(navId, label, effDim, x, y, z);
+        WayfarerAtlasClientMod.showToast(started ? ("✦ 已开启全息导航: " + label) : "已取消全息导航");
+        return true;
     }
 
     private void sendFlag(String entryId, String flag, boolean val) {

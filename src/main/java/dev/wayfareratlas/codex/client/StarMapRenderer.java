@@ -507,13 +507,13 @@ public class StarMapRenderer {
                 || unlockedIds.contains(node.def.parentId);
             boolean available = !unlocked && parentUnlocked;
             boolean isSel = activeSelected != null && activeSelected.def.id.equals(node.def.id);
-            int nodeR = (node.isRoot && unlocked) ? 16 : (isSel ? 15 : 13);
+            int nodeR = node.isRoot ? 16 : (isSel ? 15 : 13);
 
             boolean isHov = mouseX >= x + 2 && mouseX <= x + w - 2 && mouseY >= y + 2 && mouseY <= y + h - 2
                     && ((mouseX - nx) * (mouseX - nx) + (mouseY - ny) * (mouseY - ny) <= (nodeR + 2) * (nodeR + 2));
             if (isHov) hovered = node;
 
-            batch.hexNode(nx, ny, nodeR, node.isRoot, unlocked, available, isSel, isHov, timeSec);
+            batch.hexNode(nx, ny, nodeR, node.isRoot, unlocked, available || node.isRoot, isSel, isHov, timeSec);
         }
 
         // Flush entire star map vector layer in ONE single GPU drawcall!
@@ -529,23 +529,23 @@ public class StarMapRenderer {
                 || unlockedIds.contains(node.def.parentId);
             boolean available = !unlocked && parentUnlocked;
             boolean isSel = activeSelected != null && activeSelected.def.id.equals(node.def.id);
-            int nodeR = (node.isRoot && unlocked) ? 16 : (isSel ? 15 : 13);
+            int nodeR = node.isRoot ? 16 : (isSel ? 15 : 13);
 
-            if (unlocked || (WayfarerClientConfig.get().revealLockedIcons && !"NONE".equals(WayfarerClientConfig.get().uncompletedSpoilerMode))) {
+            if (node.isRoot || unlocked || (WayfarerClientConfig.get().revealLockedIcons && !"NONE".equals(WayfarerClientConfig.get().uncompletedSpoilerMode))) {
                 ctx.renderItem(node.iconStack, nx - 8, ny - 8);
             } else {
                 ctx.drawCenteredString(tr, "?", nx, ny - (tr.lineHeight - 1) / 2, available ? 0xFF7ACCE8 : 0xFF566B82);
             }
 
-            if (zoom >= 0.52) {
-                Component label = getDisplayTitle(node.def, unlocked);
+            if (zoom >= 0.52 || node.isRoot) {
+                Component label = getDisplayTitle(node.def, unlocked || node.isRoot);
                 String shortLbl = label.getString();
                 if (shortLbl.length() > 8) shortLbl = shortLbl.substring(0, 7) + "…";
                 int labelY = ny + nodeR + 4;
                 int lw = tr.width(shortLbl);
                 ctx.fill(nx - lw / 2 - 3, labelY - 1, nx + lw / 2 + 3, labelY + 9, unlocked ? 0xCC0A1828 : 0xAA09101C);
                 ctx.drawCenteredString(tr, shortLbl, nx, labelY,
-                    isSel ? 0xFF98FAFF : (unlocked ? 0xFFF2FCFF : (available ? 0xFF86B4CC : 0xFF5C728A)));
+                    isSel ? 0xFF98FAFF : (unlocked ? 0xFFF2FCFF : (node.isRoot ? 0xFF96E4FF : (available ? 0xFF86B4CC : 0xFF5C728A))));
             }
         }
 

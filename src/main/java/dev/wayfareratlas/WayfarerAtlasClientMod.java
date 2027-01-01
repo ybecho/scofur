@@ -14,6 +14,7 @@ import dev.wayfareratlas.codex.ClientCodexCache;
 import dev.wayfareratlas.codex.CodexMapPinProvider;
 import dev.wayfareratlas.codex.PlayerCodexData;
 import dev.wayfareratlas.codex.client.CodexScreen;
+import dev.wayfareratlas.codex.client.HoloGyroCompass;
 import dev.wayfareratlas.codex.client.VillagerRerollPanel;
 import dev.wayfareratlas.codex.client.WayfarerConfigScreen;
 import dev.wayfareratlas.config.CinematicThemeConfig;
@@ -54,19 +55,13 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
-import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.item.ItemProperties;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.particles.DustParticleOptions;
-import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.InteractionResultHolder;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.LevelResource;
-import org.joml.Vector3f;
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -99,12 +94,6 @@ public final class WayfarerAtlasClientMod implements ClientModInitializer {
     private static float radarDirX = 0f;
     private static float radarDirY = 0f;
     private static float radarDirZ = 0f;
-    private static int radarParticleTick = 0;
-
-    private static final DustParticleOptions RADAR_CYAN_DUST = new DustParticleOptions(new Vector3f(0.42f, 0.89f, 1.0f), 0.72f);
-    private static final DustParticleOptions RADAR_GOLD_DUST = new DustParticleOptions(new Vector3f(0.96f, 0.82f, 0.44f), 0.86f);
-    private static final DustParticleOptions NAV_GOLD_DUST = new DustParticleOptions(new Vector3f(1.0f, 0.84f, 0.36f), 0.80f);
-    private static final DustParticleOptions NAV_CYAN_DUST = new DustParticleOptions(new Vector3f(0.45f, 0.95f, 1.0f), 0.90f);
 
     private static boolean navActive = false;
     private static String navTargetId = "";
@@ -272,6 +261,7 @@ public final class WayfarerAtlasClientMod implements ClientModInitializer {
     private void registerClientEvents() {
         WorldRenderEvents.AFTER_TRANSLUCENT.register(WorldBeamRenderer::render);
         WorldRenderEvents.AFTER_TRANSLUCENT.register(RegionOrbController::renderWorld);
+        WorldRenderEvents.AFTER_TRANSLUCENT.register(HoloGyroCompass::renderWorld);
 
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) ->
             client.execute(() -> {
@@ -296,6 +286,7 @@ public final class WayfarerAtlasClientMod implements ClientModInitializer {
             navTargetId = "";
             toastText = null;
             ClientCodexCache.clearSession();
+            dev.wayfareratlas.region.MapHeightmapRegistry.clearCache();
         });
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
@@ -304,7 +295,7 @@ public final class WayfarerAtlasClientMod implements ClientModInitializer {
             while (openCodexKey.consumeClick()) {
                 openCodex(client);
             }
-            spawnRadarGuidingParticles(client);
+            tickNavigationArrival(client);
         });
 
         UseBlockCallback.EVENT.register((player, level, hand, hitResult) -> {
@@ -337,52 +328,14 @@ public final class WayfarerAtlasClientMod implements ClientModInitializer {
             if (client.player == null || client.options.hideGui) return;
             RegionOrbController.renderHudPrompt(ctx, client);
 
+            // Unified floating Holographic Gyroscope Compass (auto-appears on nav target OR radar signal)
+            HoloGyroCompass.renderHud(ctx, client);
+
             int screenW = client.getWindow().getGuiScaledWidth();
-            int hudY = 8;
-
-            if (navActive && client.level != null) {
-                String curDim = client.level.dimension().location().toString();
-                Component navText;
-                if (navDimension != null && !navDimension.isBlank() && !navDimension.equals(curDim)) {
-                    navText = Component.literal("✦ 导航: " + navLabel + " (其他维度)");
-                } else {
-                    double dx = (navX + 0.5) - client.player.getX();
-                    double dy = (navY + 0.5) - client.player.getY();
-                    double dz = (navZ + 0.5) - client.player.getZ();
-                    int dist = (int) Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz));
-                    String dirStr = dy > 3 ? "上方" : (dy < -3 ? "下方" : "同层");
-                    navText = Component.literal("✦ 导航: " + navLabel + " (约" + dist + "m, " + dirStr + ")");
-                }
-                int w = client.font.width(navText) + 12;
-                int x = screenW - w - 8;
-                ctx.fill(x, hudY, x + w, hudY + 18, 0xCC161C28);
-                ctx.renderOutline(x, hudY, w, 18, 0xFFF2CF78);
-                ctx.drawString(client.font, navText, x + 6, hudY + 5, 0xFFFCE8A6, true);
-                hudY += 22;
-            }
-
-            if (serverLoreRadarEnabled && radarActive) {
-                Component text;
-                String distStr = String.valueOf((int) Math.round(radarDist));
-                if ("VERTICAL".equalsIgnoreCase(serverLoreRadarMode)) {
-                    Component dir = radarDy > 3 ? Component.translatable("hud.wayfarer_atlas.radar_above")
-                        : (radarDy < -3 ? Component.translatable("hud.wayfarer_atlas.radar_below")
-                        : Component.translatable("hud.wayfarer_atlas.radar_level"));
-                    text = Component.translatable("hud.wayfarer_atlas.radar_vertical", radarLabel, distStr, dir);
-                } else {
-                    text = Component.translatable("hud.wayfarer_atlas.radar_simple", radarLabel, distStr);
-                }
-                int w = client.font.width(text) + 12;
-                int x = screenW - w - 8;
-                ctx.fill(x, hudY, x + w, hudY + 18, 0xCC121924);
-                ctx.renderOutline(x, hudY, w, 18, 0xFFC8A050);
-                ctx.drawString(client.font, text, x + 6, hudY + 5, 0xFF8CF0FF, true);
-            }
-
             if (toastText != null && System.currentTimeMillis() < toastExpireMs) {
                 int w = client.font.width(toastText) + 16;
                 int x = (screenW - w) / 2;
-                int y = 26;
+                int y = 42;
                 ctx.fill(x, y, x + w, y + 18, 0xDD131B26);
                 ctx.renderOutline(x, y, w, 18, 0xFFD9B25A);
                 ctx.drawString(client.font, toastText, x + 8, y + 5, 0xFFFFF0C2, true);
@@ -631,127 +584,41 @@ public final class WayfarerAtlasClientMod implements ClientModInitializer {
         return navActive && id != null && id.equals(navTargetId);
     }
 
-    private static void spawnRadarGuidingParticles(Minecraft client) {
-        if (client == null || client.player == null || client.level == null || client.isPaused()) {
-            return;
-        }
-        radarParticleTick++;
-        if (radarParticleTick % 4 != 0) {
-            return;
-        }
-
-        if (navActive) {
-            String curDim = client.level.dimension().location().toString();
-            if (navDimension == null || navDimension.isBlank() || navDimension.equals(curDim)) {
-                double ox = client.player.getX();
-                double oy = client.player.getY();
-                double oz = client.player.getZ();
-                double dx = (navX + 0.5) - ox;
-                double dy = (navY + 0.5) - (oy + 0.8);
-                double dz = (navZ + 0.5) - oz;
-                double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-                if (dist <= 3.0) {
-                    String arrived = navLabel;
-                    clearNavigationTarget();
-                    client.player.displayClientMessage(Component.literal("§b✦ 已抵达导航目标: §f" + arrived), true);
-                } else {
-                    spawnTerrainParticleTrail(client.level, ox, oy, oz, dx / dist, dy / dist, dz / dist,
-                        dist, 9.5, 10, NAV_GOLD_DUST, NAV_CYAN_DUST);
-                }
-            }
-        }
-
-        if (serverLoreRadarEnabled && radarActive) {
-            float lenSq = radarDirX * radarDirX + radarDirY * radarDirY + radarDirZ * radarDirZ;
-            if (lenSq >= 1e-4f && radarDist >= 1.5) {
-                spawnTerrainParticleTrail(client.level,
-                    client.player.getX(), client.player.getY(), client.player.getZ(),
-                    radarDirX, radarDirY, radarDirZ,
-                    radarDist, 6.5, 8, RADAR_CYAN_DUST, RADAR_GOLD_DUST);
-            }
-        }
+    public static void showToast(String message) {
+        if (message == null || message.isBlank()) return;
+        toastText = Component.literal(message);
+        toastExpireMs = System.currentTimeMillis() + 3000L;
     }
 
-    private static void spawnTerrainParticleTrail(
-        ClientLevel level,
-        double ox, double oy, double oz,
-        double dirX, double dirY, double dirZ,
-        double totalDist, double maxLen, int steps,
-        DustParticleOptions bodyDust, DustParticleOptions headDust
-    ) {
-        double maxTrail = Math.min(maxLen, Math.max(1.8, totalDist - 0.5));
-        double horizLen = Math.hypot(dirX, dirZ);
-        int phase = (radarParticleTick / 4) % steps;
+    public static boolean isNavActive() { return navActive; }
+    public static String getNavLabel() { return navLabel; }
+    public static String getNavDimension() { return navDimension; }
+    public static int getNavX() { return navX; }
+    public static int getNavY() { return navY; }
+    public static int getNavZ() { return navZ; }
 
-        if (horizLen < 0.15) {
-            for (int i = 0; i < steps; i++) {
-                double frac = (i + 1) / (double) steps;
-                double d = 1.0 + frac * (maxTrail - 1.0);
-                double px = ox + dirX * d;
-                double py = oy + 1.0 + dirY * d;
-                double pz = oz + dirZ * d;
-                boolean isHead = (i == phase);
-                level.addParticle(isHead ? headDust : bodyDust, px, py, pz, 0.0, dirY * 0.03, 0.0);
-                if (isHead) {
-                    level.addParticle(ParticleTypes.END_ROD, px, py, pz, 0.0, dirY * 0.04, 0.0);
-                }
-            }
+    public static boolean isRadarVisible() { return serverLoreRadarEnabled && radarActive; }
+    public static String getRadarLabel() { return radarLabel; }
+    public static double getRadarDist() { return radarDist; }
+    public static float getRadarDirX() { return radarDirX; }
+    public static float getRadarDirY() { return radarDirY; }
+    public static float getRadarDirZ() { return radarDirZ; }
+
+    private static void tickNavigationArrival(Minecraft client) {
+        if (!navActive || client == null || client.player == null || client.level == null || client.isPaused()) {
             return;
         }
-
-        double hx = dirX / horizLen;
-        double hz = dirZ / horizLen;
-        double trackY = oy + 0.55;
-        BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
-        BlockPos.MutableBlockPos above = new BlockPos.MutableBlockPos();
-
-        for (int i = 0; i < steps; i++) {
-            double frac = (i + 1) / (double) steps;
-            double d = 1.2 + frac * (maxTrail - 1.2);
-            double px = ox + hx * d;
-            double pz = oz + hz * d;
-            int bx = (int) Math.floor(px);
-            int bz = (int) Math.floor(pz);
-
-            int baseY = (int) Math.floor(trackY);
-            int bestSurfaceY = Integer.MIN_VALUE;
-            int bestDelta = Integer.MAX_VALUE;
-            for (int y = baseY + 3; y >= baseY - 4; y--) {
-                probe.set(bx, y, bz);
-                BlockState st = level.getBlockState(probe);
-                boolean solidOrLiquid = !st.getCollisionShape(level, probe).isEmpty() || !st.getFluidState().isEmpty();
-                if (!solidOrLiquid) continue;
-                above.set(bx, y + 1, bz);
-                if (!level.getBlockState(above).getCollisionShape(level, above).isEmpty()) continue;
-
-                int delta = Math.abs((y + 1) - baseY);
-                if (delta < bestDelta) {
-                    bestDelta = delta;
-                    bestSurfaceY = y;
-                }
-            }
-
-            if (bestSurfaceY != Integer.MIN_VALUE) {
-                double desiredY = bestSurfaceY + 1.42;
-                trackY = trackY * 0.35 + desiredY * 0.65;
-            } else {
-                double linearY = oy + 0.85 + dirY * d;
-                trackY = trackY * 0.4 + linearY * 0.6;
-            }
-
-            boolean isHead = (i == phase);
-            level.addParticle(
-                isHead ? headDust : bodyDust,
-                px, trackY, pz,
-                hx * 0.025, 0.01, hz * 0.025
-            );
-            if (isHead) {
-                level.addParticle(
-                    ParticleTypes.END_ROD,
-                    px, trackY + 0.08, pz,
-                    hx * 0.035, 0.015, hz * 0.035
-                );
-            }
+        String curDim = client.level.dimension().location().toString();
+        if (navDimension != null && !navDimension.isBlank() && !navDimension.equals(curDim)) {
+            return;
+        }
+        double dx = (navX + 0.5) - client.player.getX();
+        double dy = (navY + 0.5) - (client.player.getY() + 1.0);
+        double dz = (navZ + 0.5) - client.player.getZ();
+        if (dx * dx + dy * dy + dz * dz <= 3.5 * 3.5) {
+            String arrived = navLabel;
+            clearNavigationTarget();
+            showToast("✦ 已抵达目标: " + arrived);
         }
     }
 

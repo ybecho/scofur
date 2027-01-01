@@ -114,6 +114,9 @@ public abstract class MapScreenMixin extends Screen {
     @Unique
     private boolean der$renderedStrata;
 
+    @Unique
+    private boolean der$inBackfillSpotMenu;
+
     protected MapScreenMixin(Component title) {
         super(title);
     }
@@ -263,8 +266,90 @@ public abstract class MapScreenMixin extends Screen {
      * Right-clicking any legend icon (unlocked or locked) opens Diorama's full native spot menu
      * anchored at the icon's exact world coordinates (teleport, add waypoint, copy coords, etc.).
      */
+    @Inject(
+        method = "spotMenu(Ldev/diorama/data/Drawing;Ldev/diorama/render/MapLevel$Spot;Lnet/minecraft/core/BlockPos;)Ljava/util/List;",
+        at = @At("HEAD"),
+        cancellable = true,
+        remap = false,
+        require = 0
+    )
+    private void wa$backfillSpotHeightFromPack(
+        Drawing drawing,
+        MapLevel.Spot found,
+        BlockPos rough,
+        CallbackInfoReturnable<List<MapMenu.Item>> cir
+    ) {
+        if (this.der$inBackfillSpotMenu || found != null || rough == null) {
+            return;
+        }
+        String dim = this.der$currentDimension();
+        if (dim == null) {
+            return;
+        }
+        if (!dev.wayfareratlas.backend.diorama.AtlasTilePolicy.isFogDisabled()) {
+            dev.wayfareratlas.region.ExploredChunkStore exp = dev.wayfareratlas.region.ExploredChunkStore.active();
+            boolean allowed = false;
+            if (exp != null) {
+                if (exp.isExplored(rough.getX() >> 4, rough.getZ() >> 4)) {
+                    allowed = true;
+                } else {
+                    dev.wayfareratlas.region.RegionGridIndex idx = dev.wayfareratlas.region.RegionRegistry.indexFor(dim);
+                    if (!idx.isEmpty()) {
+                        dev.wayfareratlas.region.RegionGridIndex.CompiledRegion reg = idx.regionAtBlock(rough.getX(), rough.getZ());
+                        if (reg != null && exp.isRegionUnlocked(reg.definition().id)) {
+                            allowed = true;
+                        }
+                    }
+                }
+            }
+            if (!allowed) {
+                return;
+            }
+        }
+
+        // Iterative oblique-projection refinement so clicking steep mountains resolves exact peak (x, y, z)
+        double u = dev.diorama.Projection.u(rough.getX() + 0.5, rough.getZ() + 0.5);
+        double v = dev.diorama.Projection.v(rough.getX() + 0.5, rough.getY(), rough.getZ() + 0.5);
+        dev.diorama.Facing facing = dev.diorama.Projection.facing();
+        int tx = (int) Math.floor(u);
+        int wx = rough.getX();
+        int wz = rough.getZ();
+        Integer sampledY = null;
+        for (int iter = 0; iter < 3; iter++) {
+            Integer hy = dev.wayfareratlas.region.MapHeightmapRegistry.sampleSurfaceY(dim, wx, wz);
+            if (hy == null) {
+                break;
+            }
+            sampledY = hy;
+            int tz = (int) Math.floor(dev.diorama.Projection.zAt(v, hy));
+            int nwx = facing.worldBlockX(tx, tz);
+            int nwz = facing.worldBlockZ(tx, tz);
+            if (Math.abs(nwx - wx) <= 2 && Math.abs(nwz - wz) <= 2) {
+                wx = nwx;
+                wz = nwz;
+                break;
+            }
+            wx = nwx;
+            wz = nwz;
+        }
+        if (sampledY == null) {
+            return;
+        }
+        Integer finalY = dev.wayfareratlas.region.MapHeightmapRegistry.sampleSurfaceY(dim, wx, wz);
+        int sy = finalY != null ? finalY : sampledY;
+        BlockPos exactPos = new BlockPos(wx, sy, wz);
+        MapLevel.Spot filledSpot = new MapLevel.Spot(exactPos, false);
+        this.der$inBackfillSpotMenu = true;
+        try {
+            cir.setReturnValue(this.spotMenu(drawing, filledSpot, exactPos));
+        } finally {
+            this.der$inBackfillSpotMenu = false;
+        }
+    }
+
     @Inject(method = "openMenu(DD)V", at = @At("HEAD"), cancellable = true, remap = false, require = 0)
     private void der$openFullSpotMenuOnLegendPin(double screenX, double screenY, CallbackInfo ci) {
+        boolean hoveringNav = MapRevealOverlayRenderer.isHoveringNavMarker();
         BlockPos pinPos = MapRevealOverlayRenderer.hoveredPinPos();
         if (pinPos == null) {
             return;
@@ -272,10 +357,50 @@ public abstract class MapScreenMixin extends Screen {
         Drawing drawing = this.drawingUnder(screenX, screenY);
         MapLevel.Spot spot = new MapLevel.Spot(pinPos, false);
         List<MapMenu.Item> items = this.spotMenu(drawing, spot, pinPos);
-        if (items != null && !items.isEmpty()) {
-            this.menu = new MapMenu(items, this.font, screenX, screenY, this.width, this.height);
+        List<MapMenu.Item> combined = items != null ? new java.util.ArrayList<>(items) : new java.util.ArrayList<>();
+        if (hoveringNav) {
+            MapMenu.Item cancelItem = der$createMenuItem("✕ 取消全息导航", () -> {
+                dev.wayfareratlas.WayfarerAtlasClientMod.clearNavigationTarget();
+                dev.wayfareratlas.WayfarerAtlasClientMod.showToast("已取消全息导航");
+            });
+            if (cancelItem != null) {
+                combined.add(0, cancelItem);
+            }
+        }
+        if (!combined.isEmpty()) {
+            this.menu = new MapMenu(combined, this.font, screenX, screenY, this.width, this.height);
             ci.cancel();
         }
+    }
+
+    @Unique
+    private static MapMenu.Item der$createMenuItem(String label, Runnable action) {
+        try {
+            Component comp = Component.literal(label);
+            for (java.lang.reflect.Constructor<?> ctor : MapMenu.Item.class.getDeclaredConstructors()) {
+                Class<?>[] pt = ctor.getParameterTypes();
+                ctor.setAccessible(true);
+                if (pt.length == 2 && pt[1] == Runnable.class) {
+                    if (pt[0] == Component.class) return (MapMenu.Item) ctor.newInstance(comp, action);
+                    if (pt[0] == String.class) return (MapMenu.Item) ctor.newInstance(label, action);
+                } else if (pt.length == 3) {
+                    if (pt[0] == Component.class && pt[1] == Runnable.class && pt[2] == boolean.class) {
+                        return (MapMenu.Item) ctor.newInstance(comp, action, false);
+                    }
+                    if (pt[0] == String.class && pt[1] == Runnable.class && pt[2] == boolean.class) {
+                        return (MapMenu.Item) ctor.newInstance(label, action, false);
+                    }
+                    if (pt[0] == Component.class && pt[1] == boolean.class && pt[2] == Runnable.class) {
+                        return (MapMenu.Item) ctor.newInstance(comp, false, action);
+                    }
+                    if (pt[0] == String.class && pt[1] == boolean.class && pt[2] == Runnable.class) {
+                        return (MapMenu.Item) ctor.newInstance(label, false, action);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     @Inject(method = "render", at = @At("HEAD"), require = 0)
@@ -356,6 +481,9 @@ public abstract class MapScreenMixin extends Screen {
                 graphics, MapLayerConfig.RenderStratum.ABOVE_MARKERS, dim,
                 this.centerU, this.centerV, this.zoom, this.width, this.height, mouseX, mouseY
             );
+            MapRevealOverlayRenderer.renderNavigationMarker(
+                graphics, dim, this.centerU, this.centerV, this.zoom, this.width, this.height, mouseX, mouseY
+            );
             MapRevealOverlayRenderer.renderCinematicOverlay(
                 graphics, dim, this.centerU, this.centerV, this.zoom, this.width, this.height
             );
@@ -368,6 +496,9 @@ public abstract class MapScreenMixin extends Screen {
         String dim = this.der$currentDimension();
         if (dim != null && !this.der$renderedStrata) {
             MapRevealOverlayRenderer.renderAllFallback(
+                graphics, dim, this.centerU, this.centerV, this.zoom, this.width, this.height, mouseX, mouseY
+            );
+            MapRevealOverlayRenderer.renderNavigationMarker(
                 graphics, dim, this.centerU, this.centerV, this.zoom, this.width, this.height, mouseX, mouseY
             );
         }

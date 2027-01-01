@@ -59,6 +59,7 @@ public final class MapRevealOverlayRenderer {
     private static RegionGridIndex.CompiledRegion hoveredRegion;
     private static boolean hoveredRegionUnlocked;
     private static MapPinProvider.MapPin hoveredCustomPin;
+    private static boolean hoveredNavMarker;
 
     /** Active per-region radial fog-retreat animations keyed by region ID. */
     private static final java.util.Map<String, ActiveFogReveal> ACTIVE_REVEALS = new java.util.concurrent.ConcurrentHashMap<>();
@@ -101,10 +102,15 @@ public final class MapRevealOverlayRenderer {
         hoveredRegion = null;
         hoveredRegionUnlocked = false;
         hoveredCustomPin = null;
+        hoveredNavMarker = false;
     }
 
     public static boolean hasHoveredPin() {
-        return hoveredRegion != null || hoveredCustomPin != null;
+        return hoveredNavMarker || hoveredRegion != null || hoveredCustomPin != null;
+    }
+
+    public static boolean isHoveringNavMarker() {
+        return hoveredNavMarker;
     }
 
     public static boolean hasActiveReveal() {
@@ -160,6 +166,13 @@ public final class MapRevealOverlayRenderer {
     }
 
     public static BlockPos hoveredPinPos() {
+        if (hoveredNavMarker && dev.wayfareratlas.WayfarerAtlasClientMod.isNavActive()) {
+            return new BlockPos(
+                dev.wayfareratlas.WayfarerAtlasClientMod.getNavX(),
+                dev.wayfareratlas.WayfarerAtlasClientMod.getNavY(),
+                dev.wayfareratlas.WayfarerAtlasClientMod.getNavZ()
+            );
+        }
         if (hoveredRegion != null) {
             return hoveredRegion.effectiveAnchor();
         }
@@ -365,10 +378,95 @@ public final class MapRevealOverlayRenderer {
     }
 
     /**
+     * Renders ONLY the active manual navigation target marker on the fullscreen map (zero line
+     * from player to target). Right-clicking this marker cancels active navigation.
+     */
+    public static void renderNavigationMarker(
+        GuiGraphics graphics,
+        String dimension,
+        double centerU,
+        double centerV,
+        double zoom,
+        int screenWidth,
+        int screenHeight,
+        int mouseX,
+        int mouseY
+    ) {
+        if (!dev.wayfareratlas.WayfarerAtlasClientMod.isNavActive() || dimension == null) {
+            return;
+        }
+        String navDim = dev.wayfareratlas.WayfarerAtlasClientMod.getNavDimension();
+        if (navDim != null && !navDim.isBlank() && !navDim.equals(dimension)) {
+            return;
+        }
+        int nx = dev.wayfareratlas.WayfarerAtlasClientMod.getNavX();
+        int ny = dev.wayfareratlas.WayfarerAtlasClientMod.getNavY();
+        int nz = dev.wayfareratlas.WayfarerAtlasClientMod.getNavZ();
+        float sx = toScreenX(MapBackendRegistry.active().projectU(nx + 0.5, nz + 0.5), centerU, zoom, screenWidth);
+        float sy = toScreenY(MapBackendRegistry.active().projectV(nx + 0.5, ny, nz + 0.5), centerV, zoom, screenHeight);
+        if (sx < -24 || sx > screenWidth + 24 || sy < -24 || sy > screenHeight + 24) {
+            return;
+        }
+
+        double timeSec = System.nanoTime() * 1.0e-9;
+        float pulse = (float) ((timeSec * 0.85) % 1.0);
+        int accentRgb = dev.wayfareratlas.config.MapThemeStyle.current().accentRgb & 0xFFFFFF;
+
+        // Expanding soft pulse ring around the marker
+        float pulseR = 6.0F + pulse * 14.0F;
+        float pulseA = (1.0F - pulse) * 0.65F;
+        drawAnnulus(graphics, sx, sy, Math.max(0.0F, pulseR - 2.2F), pulseR, accentRgb, 0.0F, pulseA);
+
+        boolean hov = mouseY > 18 && ((mouseX - sx) * (mouseX - sx) + (mouseY - sy) * (mouseY - sy) <= 13.0F * 13.0F);
+        if (hov) {
+            hoveredNavMarker = true;
+        }
+
+        // Crisp holographic diamond target reticle (single GPU StarBatch drawcall)
+        dev.wayfareratlas.codex.client.UiStyle.StarBatch b = new dev.wayfareratlas.codex.client.UiStyle.StarBatch(graphics);
+        float outerR = hov ? 9.5F : 8.0F;
+        float innerR = hov ? 4.8F : 3.8F;
+        int rimCol = hov ? 0xFFFDF2A0 : (0xFF000000 | accentRgb);
+        int fillCol = hov ? 0xDD1A4862 : 0xCC0D283E;
+        int coreCol = 0xFFF8E078;
+
+        b.quad(sx, sy - outerR, sx + outerR, sy, sx, sy + outerR, sx - outerR, sy, fillCol);
+        b.line(sx, sy - outerR, sx + outerR, sy, 1.6F, rimCol);
+        b.line(sx + outerR, sy, sx, sy + outerR, 1.6F, rimCol);
+        b.line(sx, sy + outerR, sx - outerR, sy, 1.6F, rimCol);
+        b.line(sx - outerR, sy, sx, sy - outerR, 1.6F, rimCol);
+        b.quad(sx, sy - innerR, sx + innerR, sy, sx, sy + innerR, sx - innerR, sy, coreCol);
+        // 4 subtle targeting ticks
+        float t0 = outerR + 1.8F, t1 = outerR + 4.4F;
+        b.line(sx, sy - t0, sx, sy - t1, 1.2F, rimCol);
+        b.line(sx, sy + t0, sx, sy + t1, 1.2F, rimCol);
+        b.line(sx - t0, sy, sx - t1, sy, 1.2F, rimCol);
+        b.line(sx + t0, sy, sx + t1, sy, 1.2F, rimCol);
+        b.flush();
+    }
+
+    /**
      * Renders a crisp RPG hover tooltip card for whichever region emblem or extension pin is under the cursor.
      */
     public static void renderHoverTooltip(GuiGraphics graphics, int mouseX, int mouseY, int screenWidth, int screenHeight) {
         if (UnlockCinematicController.isMapPhaseActive() || mouseY <= 18) {
+            return;
+        }
+        if (hoveredNavMarker && dev.wayfareratlas.WayfarerAtlasClientMod.isNavActive()) {
+            int accent = dev.wayfareratlas.config.MapThemeStyle.current().accentRgb & 0xFFFFFF;
+            drawRpgTooltipCard(
+                graphics,
+                dev.wayfareratlas.WayfarerAtlasClientMod.getNavLabel(),
+                "全息导航目标 · 右键可取消导航或传送",
+                "▶ 导航中",
+                0xFF7AF2CE,
+                0xFF000000 | accent,
+                0xE67AF2CE,
+                dev.wayfareratlas.WayfarerAtlasClientMod.getNavX(),
+                dev.wayfareratlas.WayfarerAtlasClientMod.getNavY(),
+                dev.wayfareratlas.WayfarerAtlasClientMod.getNavZ(),
+                mouseX, mouseY, screenWidth, screenHeight
+            );
             return;
         }
         if (hoveredRegion != null) {

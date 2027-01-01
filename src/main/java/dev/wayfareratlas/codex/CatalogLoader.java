@@ -147,6 +147,10 @@ public final class CatalogLoader {
         public String name;
         public String title;
         public String shrineLocation;
+        public String dimension = "minecraft:overworld";
+        public int x;
+        public int y;
+        public int z;
         public int maxLevel = 4;
         public long accentColor = 0xFF7BE8FFL;
         public String likedOfferings = "";
@@ -180,6 +184,10 @@ public final class CatalogLoader {
         public String regionId;
         public String locationName;
         public String carrier;
+        public String dimension = "minecraft:overworld";
+        public int x;
+        public int y;
+        public int z;
         public int pageCount;
     }
 
@@ -453,6 +461,20 @@ public final class CatalogLoader {
         payload.collectibleCategories = new ArrayList<>(collectibleCategories);
         payload.rootAdvancementId = rootAdvancementId;
         payload.advancements = new ArrayList<>(advancements);
+        // Auto-backfill deity shrine coordinates from collectibles matching shrineLocation if omitted in JSON
+        for (DeityDef d : deities) {
+            if (d != null && d.x == 0 && d.z == 0 && d.shrineLocation != null && !d.shrineLocation.isBlank()) {
+                for (CollectibleDef c : collectibles) {
+                    if (c != null && (c.x != 0 || c.z != 0) && d.shrineLocation.equals(c.locationName)) {
+                        d.x = c.x;
+                        d.y = c.y;
+                        d.z = c.z;
+                        d.dimension = (c.dimension == null || c.dimension.isBlank()) ? "minecraft:overworld" : c.dimension;
+                        break;
+                    }
+                }
+            }
+        }
         payload.deities = new ArrayList<>(deities);
         payload.waypoints = new ArrayList<>(waypoints);
         for (CollectibleDef def : collectibles) {
@@ -468,6 +490,10 @@ public final class CatalogLoader {
             slot.regionId = e.regionId == null ? "" : e.regionId;
             slot.locationName = e.locationName == null ? "" : e.locationName;
             slot.carrier = e.carrier == null ? "" : e.carrier;
+            slot.dimension = (e.dimension == null || e.dimension.isBlank()) ? "minecraft:overworld" : e.dimension;
+            slot.x = e.x;
+            slot.y = e.y;
+            slot.z = e.z;
             slot.pageCount = e.pages != null ? e.pages.size() : 0;
             payload.loreSlots.add(slot);
         }
